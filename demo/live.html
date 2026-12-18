@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Factúrate · laboratorio en vivo</title>
+<style>
+  :root{
+    --background:#f4f7fb; --foreground:#10233f; --card:#ffffff; --muted:#f2f6fb; --muted-fg:#64748b;
+    --primary:#2b9da8; --secondary:#edf4ff; --accent:#e8f1ff; --accent-fg:#17636b; --border:#dce5f0;
+    --ok:#1a9e6e; --warn:#c9821a; --bad:#e7000b; --radius:.75rem;
+    --font: Futura, "Century Gothic", "Avenir Next", Avenir, "Segoe UI", sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--background);color:var(--foreground);font-family:var(--font);font-weight:400}
+  header{padding:18px 24px;border-bottom:1px solid var(--border);background:var(--card);display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+  header h1{font-size:19px;margin:0;letter-spacing:.2px}
+  .sub{color:var(--muted-fg);font-size:13px}
+  .tag{background:var(--secondary);color:var(--accent-fg);border:1px solid var(--border);border-radius:999px;padding:3px 10px;font-size:12px}
+  .wrap{max-width:1180px;margin:0 auto;padding:22px 24px 60px}
+  .grid{display:grid;grid-template-columns:380px 1fr;gap:20px}
+  @media(max-width:920px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:18px}
+  .card h2{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted-fg);margin:0 0 12px}
+  button{font:inherit;border:0;border-radius:10px;padding:11px 16px;cursor:pointer;font-weight:600;transition:.15s}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .primary{background:var(--primary);color:#fff}
+  .ghost{background:var(--secondary);color:var(--foreground);border:1px solid var(--border)}
+  .accent2{background:#0b1f3a;color:#fff}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .muted{color:var(--muted-fg)}
+  .drop{border:2px dashed var(--border);border-radius:var(--radius);padding:22px;text-align:center;color:var(--muted-fg);cursor:pointer;background:var(--muted)}
+  .drop.over{border-color:var(--primary);background:var(--accent)}
+  .drop b{color:var(--foreground)}
+  #preview{max-width:100%;max-height:200px;border-radius:10px;border:1px solid var(--border);margin-top:10px;display:none}
+  .pipe{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+  .stage{flex:1;min-width:92px;border:1px solid var(--border);border-radius:9px;padding:9px 10px;font-size:12px;color:var(--muted-fg);text-align:center;background:var(--muted)}
+  .stage.on{border-color:var(--primary);color:var(--foreground);background:var(--accent)}
+  .stage .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--border);margin-right:6px;vertical-align:middle}
+  .stage.on .dot{background:var(--primary)}
+  .badge{font-weight:700}
+  .A{color:var(--ok)} .B{color:#0b1f3a}
+  .log{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:420px;overflow:auto;background:#0b1220;color:#dbe6f2;border-radius:10px;padding:12px}
+  .log .l{display:flex;gap:8px;border-bottom:1px dashed #1b2a3e;padding:3px 0}
+  .log .k{color:#7d95ad;min-width:52px}
+  .ok{color:#5ee6a8} .warn{color:#ffc266} .bad{color:#ff8a8a} .info{color:#7cc0ff} .stop{color:#ffc266}
+  .recipe{border:1px solid var(--border);border-radius:10px;padding:11px 12px;margin-bottom:9px;background:var(--muted)}
+  .recipe code{font-size:12px}
+  .pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--border)}
+  .pill.trusted{color:var(--ok);border-color:var(--ok)} .pill.draft{color:var(--warn);border-color:var(--warn)}
+  .banner{border:1px solid var(--warn);background:#fff8ec;border-radius:10px;padding:11px 13px;margin:10px 0;font-size:13px}
+  .banner.alert{border-color:var(--bad);background:#fff1f1}
+  .hidden{display:none}
+  .ev{font:13px/1.5 var(--font)}
+  .ev .line{margin:2px 0}
+  .pill.manual{color:#7c3aed;border-color:#7c3aed}
+  footer{color:var(--muted-fg);font-size:12px;text-align:center;padding:20px}
+  a.small{color:var(--primary)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Factúrate · laboratorio en vivo</h1>
+  <span class="sub">Foto → leer → descubrir (Sonnet 5) → confirmar → ensayar → enviar</span>
+  <span class="tag" id="modeTag">…</span>
+  <span class="tag" id="realTag">…</span>
+  <span class="muted" style="margin-left:auto;font-size:13px"><a href="/review" style="color:#2b9da8">Revisión humana →</a></span>
+</header>
+
+<div class="wrap">
+  <div class="grid">
+    <!-- LEFT -->
+    <div>
+      <div class="card">
+        <h2>1 · Sube la foto del ticket</h2>
+        <label class="drop" id="drop" for="file">
+          <b>Haz clic o arrastra</b> una foto/PDF del ticket<br>(JPG / PNG / PDF)
+        </label>
+        <input id="file" type="file" accept="image/*,application/pdf" class="hidden" />
+        <img id="preview" alt="preview" />
+        <div class="muted" id="fileInfo" style="font-size:12px;margin-top:8px"></div>
+        <div class="row" style="margin-top:12px">
+          <button class="primary" id="btnStart" disabled>Leer ticket y arrancar</button>
+          <button class="ghost" id="btnReset">Limpiar</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>2 · Acciones (backend / persona)</h2>
+        <div class="row" style="flex-direction:column;align-items:stretch;gap:10px">
+          <button class="accent2 hidden" id="btnConfirm">Confirmar ruta propuesta (backend)</button>
+          <button class="primary hidden" id="btnRehearse">Ensayo (llena, NO emite)</button>
+          <button class="ghost hidden" id="btnGate">Persona resolvió la puerta</button>
+          <button class="ghost hidden" id="btnApprove">Aprobar receta</button>
+          <button class="primary hidden" id="btnSubmit">Enviar solicitud (1 clic final)</button>
+        </div>
+        <div class="muted" id="actionNote" style="font-size:12.5px;margin-top:10px"></div>
+      </div>
+
+      <div class="card">
+        <h2>Perfil fiscal (de scripts/profile.example.json)</h2>
+        <div class="muted" id="profileBox" style="font-size:12.5px"></div>
+      </div>
+    </div>
+
+    <!-- RIGHT -->
+    <div>
+      <div class="card">
+        <h2>Estado del trabajo</h2>
+        <div class="pipe" id="pipe"></div>
+        <div class="row" style="justify-content:space-between">
+          <div class="muted" id="jobMeta">Sin trabajo en curso.</div>
+          <div class="badge" id="stateBadge"></div>
+        </div>
+        <div id="gateBanner" class="banner hidden"></div>
+        <div id="captchaBanner" class="banner hidden">
+          <h3 style="margin:0 0 6px;font-size:15px">🛡 CAPTCHA — resuélvelo tú, en la misma sesión</h3>
+          <div class="muted" id="captchaNote" style="font-size:13px;margin-bottom:10px"></div>
+          <iframe id="captchaFrame" title="Verificación del portal" sandbox="allow-same-origin allow-scripts" allow="clipboard-read; clipboard-write"
+            style="width:100%;height:520px;max-height:70vh;border:2px solid var(--warn);border-radius:10px;background:#fff"></iframe>
+          <div class="row" style="margin-top:10px">
+            <button class="primary" id="btnCaptchaDone">Ya lo resolví — continuar</button>
+            <a id="captchaOpen" class="ghost" style="text-decoration:none;padding:11px 16px;border-radius:10px" target="_blank" rel="noopener">¿No se ve? Ábrelo en grande</a>
+            <span class="muted" id="captchaExp" style="font-size:12px"></span>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:8px">Solo haz lo que pida la verificación. El navegador es el MISMO que siguió con la receta: al continuar, Factúrate retoma la receta justo después del CAPTCHA y no recarga la página.</div>
+        </div>
+        <div id="fallbackBanner" class="banner alert hidden"></div>
+
+        <div class="ev" id="events"></div>
+        <div class="log" id="log"><div class="l muted">Aquí verás cada paso del motor en vivo.</div></div>
+      </div>
+
+      <div class="card">
+        <h2>Receta propuesta <span class="muted" style="text-transform:none" id="recipeId"></span></h2>
+        <div id="recipe"></div>
+      </div>
+
+      <div class="card">
+        <h2>Repositorio de recetas</h2>
+        <div id="store"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<footer>Factúrate · demo. El motor es real; la IA (Haiku→lectura, Sonnet 5→exploración) y el navegador (Browserless) son reales si hay claves. <a class="small" href="/">Ir a la demo simulada →</a></footer>
+
+<script>
+const $=(id)=>document.getElementById(id);
+const STAGES=[["lectura","Leer (IA)"],["descubrimiento","Descubrir"],["confirmacion","Confirmar"],["ensayo","Ensayo"],["envio","Envío"]];
+let STATE=null, CURRENT=null, FILE=null;
+
+const api=async(path,body)=>{ const r=await fetch(path,{method:body?"POST":"GET",headers:{"content-type":"application/json"},body:body?JSON.stringify(body):undefined}); return r.json(); };
+function showNetError(){
+  const el=$("actionNote");
+  el.innerHTML="⚠ No pude conectar con el servidor (failed to fetch). ¿Sigue corriendo <code>node server.mjs</code>? Vuelve a abrir <b>"+location.origin+"/live</b> y reintenta. (Un reinicio del servidor borra los trabajos en memoria.)";
+}
+const esc=(s)=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot'}[c]));
+
+function stageIdx(job){
+  if(!job) return -1; const s=job.state;
+  if(s==="recibido"||s==="necesita_datos"||s==="sin_navegador"||s==="portal_error"||s==="sin_receta"||s==="error") return 0;
+  if(s==="cabecera") return 1;
+  if(s==="propuesta_pendiente_confirmar") return 1;
+  if(s==="confirmada") return 2;
+  if(s==="requiere_revision_humana"||s==="canal_manual"||s==="rechazada") return 1;
+  if(s==="needs_captcha") return job.mode==="submit"?4:3;
+  if(s==="ensayada") return 3;
+  if(s==="enviada"||s==="incierta"||s==="detenida") return 4;
+  return job.discoveryPath?1:0;
+}
+
+function render(){
+  if(STATE){
+    $("modeTag").textContent="modo "+(STATE.mode||"prueba");
+    const r=STATE.realMode||{};
+    $("realTag").textContent = r.ready ? "IA+Browserless listos ("+r.readModel+"/"+r.exploreModel+")" : "faltan claves (IA "+(r.hasAnthropic?"✔":"✘")+" / Browserless "+(r.hasBrowserless?"✔":"✘")+")";
+    $("profileBox").innerHTML="<b>"+esc(STATE.profile.legalName)+"</b><br>RFC "+esc(STATE.profile.rfc)+" · CP "+esc(STATE.profile.postalCode)+" · Régimen "+esc(STATE.profile.taxRegime||"");
+  }
+  const idx=stageIdx(CURRENT);
+  $("pipe").innerHTML=STAGES.map(([k,l],i)=>`<div class="stage ${i<=idx&&idx>=0?'on':''}"><span class="dot"></span>${l}</div>`).join("");
+
+  const s=CURRENT&&CURRENT.state;
+  $("jobMeta").innerHTML=CURRENT?`trabajo <code>${CURRENT.id}</code>`:"Sin trabajo en curso.";
+  $("stateBadge").innerHTML=CURRENT?`<span class="${s==='enviada'?'A':'B'}">${esc(s)}</span>`:"";
+
+  // gate / captcha / fallback banners
+  const gb=$("gateBanner"), fb=$("fallbackBanner"), cb=$("captchaBanner");
+  if(CURRENT&&CURRENT.gate){ gb.classList.remove("hidden"); gb.innerHTML=`<b>Puerta: ${esc(CURRENT.gate.reason||"")}</b> — la persona la resuelve en la misma sesión (enlace en vivo). No se envió nada.`; } else gb.classList.add("hidden");
+  if(CURRENT&&CURRENT.captcha){
+    cb.classList.remove("hidden");
+    $("captchaNote").innerHTML=`El portal pide un CAPTCHA. <b>Resuélvelo en la ventana de abajo</b> (es la misma sesión del navegador). Cuando lo hayas resuelto y la página haya avanzado, pulsa <b>«Ya lo resolví — continuar»</b>.`;
+    const live=CURRENT.captcha.liveUrl||"";
+    if(live){ $("captchaOpen").href=live; if($("captchaFrame").src!==live) $("captchaFrame").src=live; }
+    else { $("captchaNote").innerHTML+=" <span class='bad'>No se recibió un enlace en vivo; revisa el log.</span>"; }
+    if(CURRENT.captcha.expiresAt){ const left=Math.max(0,Math.round((Date.parse(CURRENT.captcha.expiresAt)-Date.now())/1000)); $("captchaExp").textContent=`expira en ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`; }
+  } else { cb.classList.add("hidden"); $("captchaFrame").src="about:blank"; }
+  if(CURRENT&&CURRENT.clientMessage){ fb.classList.remove("hidden"); fb.innerHTML=`<b>Mensaje al cliente:</b> "${esc(CURRENT.clientMessage)}"<br><span class="muted">Alerta interna: ${CURRENT.internalAlert?'creada para revisión humana':'—'}</span>`; } else fb.classList.add("hidden");
+
+  // events
+  if(CURRENT&&CURRENT.events){
+    $("events").innerHTML=CURRENT.events.map(e=>`<div class="line"><span class="k muted">${esc(e.stage)}</span> ${esc(e.message)}</div>`).join("");
+  } else $("events").innerHTML="";
+
+  // rehearsal log (steps) if any
+  if(CURRENT&&CURRENT.steps&&CURRENT.steps.length){
+    $("log").innerHTML=CURRENT.steps.map(st=>{const cls=({ok:'ok',info:'info',stop:'stop',rejected:'bad',error:'bad'})[st.status]||'info'; return `<div class="l"><span class="k">${esc(st.step)}</span><span class="${cls}">${esc(st.detail||st.status)}</span></div>`;}).join("");
+    $("log").scrollTop=$("log").scrollHeight;
+  } else { $("log").innerHTML='<div class="l muted">Aquí verás cada paso del motor en vivo.</div>'; }
+
+  // recipe
+  const rid=CURRENT&&(CURRENT.recipeId||(CURRENT.proposed&&CURRENT.proposed.recipeId));
+  $("recipeId").textContent=rid?"("+rid+")":"";
+  if(rid){ if(!window.__recipePara || window.__recipePara!==rid) loadRecipe(rid); } else $("recipe").innerHTML='<div class="muted">Aún sin receta propuesta.</div>';
+
+  // store
+  if(STATE&&STATE.store){ $("store").innerHTML=STATE.store.map(r=>`<div class="recipe"><div class="row" style="justify-content:space-between"><b>${esc(r.id)}</b><span class="pill ${r.status==='trusted'?'trusted':'draft'}">${esc(r.status)}</span></div><div class="muted" style="font-size:12.5px">${esc(r.name||'')} · v${r.version} · ${r.steps} pasos · ensayos ${r.evidence.cleanRehearsals} · aprob ${(r.evidence.approvals||[]).length}</div></div>`).join(""); }
+
+  // buttons
+  $("btnConfirm").classList.toggle("hidden", s!=="propuesta_pendiente_confirmar");
+  $("btnRehearse").classList.toggle("hidden", s!=="confirmada");
+  $("btnGate").classList.toggle("hidden", !(s==="requiere_persona"||s==="requiere_registro"));
+  $("btnApprove").classList.toggle("hidden", !(s==="listo_para_aprobar" || s==="ensayada"));
+  $("btnSubmit").classList.toggle("hidden", s!=="promovida" && s!=="enviando");
+  let note="";
+  if(!CURRENT) note="Sube una foto y pulsa «Leer ticket y arrancar».";
+  else if(s==="propuesta_pendiente_confirmar") note="Sonnet 5 propuso una ruta + receta. Confírmala como backend para continuar.";
+  else if(s==="confirmada") note="Ruta confirmada. Lanza un ensayo (llena el portal real, NO emite).";
+  else if(s==="needs_captcha") note="CAPTCHA: resuélvelo en la ventana de la sesión en vivo y pulsa «Ya lo resolví — continuar».";
+  else if(s==="requiere_revision_humana"||s==="canal_manual") note="El caso se envió a revisión humana (fallback). Ver mensaje al cliente.";
+  else if(s==="ensayada") note="Ensayo terminado. Revisa el log; si quedó limpio, promueve y envía.";
+  else if(s==="promovida") note="Receta promovida. El envío real es un solo clic final.";
+  else if(s==="enviada") note="Enviada. El portal confirmó con su propio texto.";
+  $("actionNote").textContent=note;
+}
+
+async function loadRecipe(id){
+  window.__recipePara=id;
+  const r=await api("/api/recipe?id="+encodeURIComponent(id));
+  if(!r.recipe){ $("recipe").innerHTML='<div class="muted">(no se pudo cargar la receta)</div>'; return; }
+  const rec=r.recipe;
+  $("recipe").innerHTML=rec.steps.map((st,i)=>`<div class="recipe"><code>${i+1}. ${esc(st.op)} ${esc(st.selector||st.text||st.url||"")}${st.value?(' = '+esc(st.value)):''}${st.label?(' = '+esc(st.label)):''}</code></div>`).join("")
+    + `<div class="muted" style="font-size:12px">campos: ${esc((rec.fields||[]).map(f=>f.key+'←'+f.sources[0].from+'.'+f.sources[0].field).join(", "))}</div>`
+    + `<div class="muted" style="font-size:12px">gates: ${esc(JSON.stringify(rec.gates||{}))}</div>`;
+}
+
+// ── file picker ──────────────────────────────────────────────
+function setFile(f){
+  FILE=f; if(!f) return;
+  $("fileInfo").textContent=f.name+" · "+Math.round(f.size/1024)+" KB";
+  $("btnStart").disabled=false;
+  if(/image\//.test(f.type)){ const u=URL.createObjectURL(f); $("preview").src=u; $("preview").style.display="block"; } else { $("preview").style.display="none"; }
+}
+$("file").onchange=e=>setFile(e.target.files[0]);
+const drop=$("drop");
+drop.ondragover=e=>{e.preventDefault();drop.classList.add("over");};
+drop.ondragleave=()=>drop.classList.remove("over");
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove("over"); if(e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); };
+
+$("btnReset").onclick=()=>{ CURRENT=null; window.__recipePara=null; setFile(null); $("preview").style.display="none"; $("fileInfo").textContent=""; $("btnStart").disabled=true; render(); };
+
+// ── actions ──────────────────────────────────────────────────
+async function withJob(res){ if(res.error){ alert(res.error); return; } CURRENT=res.job; if(res.store) STATE.store=res.store; render(); if(CURRENT&&CURRENT.id){ const full=await api("/api/job?id="+encodeURIComponent(CURRENT.id)); if(full.job){ CURRENT=full.job; render(); } } }
+
+let POLL=null;
+function startPolling(jobId){
+  stopPolling();
+  POLL=setInterval(async()=>{
+    try{
+      const full=await api("/api/job?id="+encodeURIComponent(jobId));
+      if(full.job){ CURRENT=full.job; const st=await api("/api/state"); if(st.store) STATE.store=st.store; render(); }
+    }catch(e){}
+  }, 2500);
+}
+function stopPolling(){ if(POLL){ clearInterval(POLL); POLL=null; } }
+
+$("btnStart").onclick=async()=>{
+  if(!FILE) return;
+  $("btnStart").disabled=true;
+  $("actionNote").textContent="Leyendo y descubriendo… (1-3 min). La página se actualiza sola.";
+  const b64=await new Promise((res,rej)=>{const rd=new FileReader();rd.onload=()=>res(String(rd.result).split(",")[1]);rd.onerror=rej;rd.readAsDataURL(FILE);});
+  const mime=FILE.type||"image/jpeg";
+  // Dispara el trabajo. El endpoint bloquea hasta terminar; al volver, fija CURRENT y el poll
+  // mantiene la página al día (por si luego hay más transiciones).
+  let res; try { res = await api("/api/start-real",{imageBase64:b64,mime}); } catch(e) { showNetError(); $("btnStart").disabled=false; return; }
+  if(res.error){ alert(res.error); $("btnStart").disabled=false; return; }
+  CURRENT=res.job; if(res.store) STATE.store=res.store; render(); $("btnStart").disabled=false;
+  if(CURRENT && CURRENT.id) startPolling(CURRENT.id);
+};
+$("btnConfirm").onclick=async()=>{ await withJob(await api("/api/confirm",{jobId:CURRENT.id,by:"backend (demo)"})); };
+$("btnRehearse").onclick=async()=>{ $("actionNote").textContent="Ensayo en el portal real… (puede tardar)"; await withJob(await api("/api/rehearse-real",{jobId:CURRENT.id})); };
+$("btnGate").onclick=async()=>{ await withJob(await api("/api/gate",{jobId:CURRENT.id})); };
+$("btnCaptchaDone").onclick=async()=>{
+  if(!CURRENT||!CURRENT.id) return;
+  $("btnCaptchaDone").disabled=true; $("btnCaptchaDone").textContent="Reanudando la misma sesión…";
+  try { await withJob(await api("/api/captcha-done",{jobId:CURRENT.id})); }
+  catch(e){ alert("No se pudo reanudar: "+e.message); }
+  $("btnCaptchaDone").disabled=false; $("btnCaptchaDone").textContent="Ya lo resolví — continuar";
+};
+$("btnApprove").onclick=async()=>{ await withJob(await api("/api/approve",{jobId:CURRENT.id})); };
+$("btnSubmit").onclick=async()=>{ if(!confirm("Esto da el clic final y EMITE la factura. ¿Seguro?")) return; await withJob(await api("/api/submit-real",{jobId:CURRENT.id})); };
+
+(async()=>{ STATE=await api("/api/state"); render(); })();
+</script>
+</body>
+</html>

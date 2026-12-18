@@ -1,0 +1,694 @@
+// Factúrate · orquestador del bucle completo (la "línea de montaje").
+// read → resolve → (A: ejecutar | B: explorar+proponer) → ensayo → aprobación → promoción → envío.
+// Todo el estado vive en memoria/JSON; en producción en D1. La lógica es la misma.
+
+import { RecipeStore, demoSeed } from "./store.mjs";
+import { resolveMerchant } from "./resolver.mjs";
+import { computeValues, runRecipe } from "./executor.mjs";
+import { readTicket, explorePortal } from "./ai-roles.mjs";
+import { readTicketReal, discoverAndProposeRecipe, createBrowserlessRealPort, createSessionDiscovery } from "./real-adapters.mjs";
+import { runRecipeReal } from "./executor-real.mjs";
+import { BrowserlessSession } from "./browserless-session.mjs";
+import { validateRecipe, promotionStatus, recordRehearsal, recordApproval, demoteOnFailure, digestRecipe, mode, checkDeadline } from "./engine.mjs";
+import { createSimulatedPortal } from "./browser-port.mjs";
+import { createGenericPortal } from "./generic-portal.mjs";
+
+export class Orchestrator {
+  constructor({ env = {}, portalFactory } = {}) {
+    this.env = env;
+    // Si no se inyecta fábrica, se elige el portal simulado según el comercio.
+    this.portalFactory = portalFactory || ((opts = {}) => (opts.kind === "generic" ? createGenericPortal(opts) : createSimulatedPortal(opts)));
+    this.store = new RecipeStore({ file: env.RECIPES_FILE || undefined }).seed([demoSeed()]);
+    this.jobs = new Map();
+    this.events = [];
+  }
+
+  _portalFor(ticket, opts = {}) {
+    const host = String(ticket?.portalUrl || "");
+    const kind = host.includes("facturacion.example.invalid") ? "simulado" : "generic";
+    return this.portalFactory({ kind, ...opts });
+  }
+
+  threshold() { return mode(this.env); }
+
+  /** Crea y arranca un trabajo desde un "ticket" de la demo. */
+  async start(ticketInput) {
+    const job = { id: rid(), ticketInput, state: "recibido", steps: [], recipeId: null, ticket: null, profile: null, path: null, createdAt: nowIso() };
+    this.jobs.set(job.id, job);
+    this._ev(job, "recibido", "Ticket recibido.");
+    await this._run(job);
+    return this.publicJob(job);
+  }
+
+  /**
+   * Ruta REAL, genérica (opción A): foto → leer (Anthropic) → descubrir el portal (Browserless,
+   * SOLO LECTURA/navegación) → Sonnet 5 propone la receta → queda PENDIENTE DE CONFIRMACIÓN.
+   * No llena campos ni envía. Nada se ejecuta hasta que el backend confirme la ruta propuesta.
+   */
+  /** Crea el trabajo y lo ARRANCA en segundo plano; devuelve el job (estado inicial) de inmediato.
+   *  El cliente debe hacer polling de /api/job hasta que salga de "recibido"/"analizando". */
+  async startReal({ bytes, mime, profile, readModel, exploreModel }) {
+    const job = { id: rid(), ticketInput: { profile, real: true, bytes, mime, readModel, exploreModel }, state: "recibido", steps: [], recipeId: null, ticket: null, profile, path: null, createdAt: nowIso() };
+    this.jobs.set(job.id, job);
+    this._ev(job, "recibido", "Ticket recibido (foto real).");
+    // arranca en segundo plano; no se espera aqu�
+    Promise.resolve().then(() => this._runReal(job, { bytes, mime, profile, readModel, exploreModel })).catch((e) => { job.state = "error"; this._ev(job, "error", e?.message || "error"); });
+    return this.publicJob(job);
+  }
+
+  async _runReal(job, { bytes, mime, profile, readModel, exploreModel }) {
+    job.state = "analizando";
+    this._ev(job, "lectura", "Analizando ticket (IA)�");
+    try {
+      const read = await readTicketReal({ bytes, mime, env: this.env, model: readModel || this.env.ANTHROPIC_READ_MODEL });
+      job.ticket = read.fields;
+      // Derivar la sucursal del ticket (texto: "Sucursal Malecon Restaurant" / "SUC. San Diego" / "Sucursal: ...").
+      if (!job.ticket.branch) {
+        const rt = String(read.fields.receiptText || "");
+        job.ticket.branch = (rt.match(/(?:sucursal|suc\.?|tienda)\s*[:\-]?\s*([A-ZÁÉÍÓÚÑ][\w .]{2,40})/i) || [])[1]?.trim() || "";
+      }
+      this._ev(job, "lectura", `Leído por ${read.model}. Emisor: ${read.fields.merchant || "?"}; portal: ${read.fields.portalUrl || "ninguno"}.`);
+      if (read.fields.clientDataFound) this._ev(job, "lectura", `Propiedad de datos: hay datos fiscales de cliente en el ticket; NO se usan.`);
+      const manual = detectManualChannel(read.fields);
+      if (manual) { job.state = "canal_manual"; job.manual = manual; this._ev(job, "resolucion", manual.instructions); return this.publicJob(job); }
+      if (!read.fields.portalUrl) { job.state = "necesita_datos"; this._ev(job, "resolucion", "El ticket no trae liga de facturación electrónica."); return this.publicJob(job); }
+      if (!this.env.BROWSERLESS_TOKEN) { job.state = "sin_navegador"; this._ev(job, "resolucion", "Falta BROWSERLESS_TOKEN."); return this.publicJob(job); }
+
+      // ── ROUTER: ¿hace falta Sonnet? ──────────────────────────────────────────
+      // 1) RESOLUCIÓN (sin IA, determinista): ¿hay receta conocida para este comercio?
+      const res = resolveMerchant(read.fields, this.env, this.store.all());
+      job.match = { matched: res.matched, why: res.why || [], score: res.score };
+      // 2) Hay receta CONFIABLE (trusted) → NO se llama a Sonnet: se ensaya directo con la receta
+      //    conocida (ruta A). Solo si esa receta FALLA se escalará a Sonnet (ver `_rehearseRealKnown`
+      //    → `escalateToDiscovery`). 3) Sin receta, o en borrador (no confiable) → Sonnet.
+      if (res.matched && res.trusted) {
+        job.recipeId = res.recipeId;
+        this._ev(job, "resolucion", `Receta conocida y promovida (${res.recipeId}) → se ejecuta SIN Sonnet (ruta A).`);
+        return this._rehearseRealKnown(job, { recipe: res.recipe, ticket: read.fields, profile, readModel, exploreModel });
+      }
+      if (res.matched && !res.trusted) {
+        job.recipeId = res.recipeId;
+        this._ev(job, "resolucion", `Receta conocida en estado ${res.recipe?.status || "draft"}; no se confía aún → se explora con Sonnet para refrescarla (ruta B).`);
+      } else {
+        this._ev(job, "resolucion", "No hay receta para este comercio → exploración con Sonnet (ruta B).");
+      }
+      return this._discoverReal(job, { read: read.fields, profile, readModel, exploreModel });
+    } catch (e) { job.state = "error"; this._ev(job, "error", e.message); return this.publicJob(job); }
+  }
+
+  /** Descubrimiento real (Sonnet + Browserless) y propuesta de receta. Ruta B. */
+  async _discoverReal(job, { read, profile, exploreModel }) {
+    try {
+      let url = read.portalUrl; if (!/^https?:/.test(url)) url = "https://" + url;
+      // DESCUBRIMIENTO EN UNA SESIÓN VIVA: un solo navegador para todo el recorrido (no se recarga
+      // entre turnos). Así el estado de UI que NO vive en la URL (un panel/diálogo abierto por un
+      // click, p.ej. 'información de tu ticket') sobrevive. Antes: /function → navegador nuevo por
+      // turno → el panel se perdía → "CAMPOS_FORMULARIO vacío".
+      let session;
+      try { session = await this._startSession(job); } catch (e) { this._ev(job, "portal", `No se pudo abrir la sesión: ${e.message}`); session = null; }
+      let st;
+      let disc;
+      if (session) {
+        const sd = createSessionDiscovery(session);
+        try { st = await sd.nav.state(url); } catch (e) { job.state = "portal_error"; this._ev(job, "portal", `No se pudo abrir el portal: ${e.message}`); return this.publicJob(job); }
+        this._ev(job, "portal", `Abierto: ${st.url} (campos visibles: ${st.inputs}).`);
+        disc = await discoverAndProposeRecipe({ nav: sd.nav, runSession: sd.runSession, entryUrl: st.url, ticket: read, profile, env: this.env, model: exploreModel || this.env.ANTHROPIC_EXPLORE_MODEL });
+      } else {
+        // Sin sesión (p.ej. sin token) → camino viejo por /function.
+        const port = createBrowserlessRealPort({ token: this.env.BROWSERLESS_TOKEN, env: this.env });
+        try { st = await port.nav.state(url); } catch (e) { job.state = "portal_error"; this._ev(job, "portal", `No se pudo abrir el portal: ${e.message}`); return this.publicJob(job); }
+        this._ev(job, "portal", `Abierto: ${st.url} (campos visibles: ${st.inputs}).`);
+        disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: st.url, ticket: read, profile, env: this.env, model: exploreModel || this.env.ANTHROPIC_EXPLORE_MODEL });
+      }
+      job.discoveryPath = disc.path; job.discoverySteps = disc.steps;
+      this._ev(job, "descubrimiento", `Recorrido: ${disc.path.join(" → ")}`);
+      for (const a of disc.steps) this._ev(job, "descubrimiento", `Acción: ${a.op} ${a.selector || a.text || a.url || ""}${a.value ? " = " + a.value : ""}`);
+      // La sesión de descubrimiento ya no se necesita (la persona tarda en confirmar y el plan
+      // tope es 2 min). Se cierra; el ensayo abrirá una nueva.
+      await this._closeSession(job);
+
+      if (!disc.recipe) {
+        // Si el explorador topó con un muro (no pudo pasar), o se agotó el presupuesto: fallback (c).
+        job.state = disc.wall ? "requiere_revision_humana" : "sin_receta";
+        if (disc.wall) { job.clientMessage = "Encontramos tu ticket y dimos el primer paso; hay un tramo que estamos revisando. Te avisamos."; job.internalAlert = { needsLookInto: true, at: nowIso(), reason: disc.notes, lastUrl: disc.path?.at(-1) || null }; this._ev(job, "fallback", `Muro en el descubrimiento (${disc.wall}): "${disc.notes}". Cliente informado + alerta interna.`); }
+        else this._ev(job, "exploracion", `No se pudo proponer receta: ${disc.notes}`);
+        return this.publicJob(job);
+      }
+      const check = validateRecipe(disc.recipe);
+      this._ev(job, "exploracion", `Receta propuesta por ${disc.model}: ${disc.recipe.id} v${disc.recipe.version}. Validez: ${check.ok ? "sí" : check.errors.join("; ")}.`);
+      if (check.ok) {
+        this.store.put(disc.recipe); job.recipeId = disc.recipe.id;
+        job.proposed = { recipeId: disc.recipe.id, digest: digestRecipe(disc.recipe), path: disc.path };
+        job.state = "propuesta_pendiente_confirmar";
+        this._ev(job, "confirmacion", "PENDIENTE DE CONFIRMACIÓN (backend). La ruta y la receta propuestas no se ejecutan hasta que un responsable confirme.");
+      } else job.state = "rechazada";
+      return this.publicJob(job);
+    } catch (e) { job.state = "error"; this._ev(job, "error", e.message); return this.publicJob(job); }
+  }
+
+  /** Acción de backend: un responsable confirma la ruta propuesta. Hasta entonces no se ejecuta. */
+  async confirmProposedPath(jobId, { by = "responsable" } = {}) {
+    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
+    if (job.state !== "propuesta_pendiente_confirmar") throw new Error("No hay propuesta pendiente de confirmar.");
+    const recipe = this.store.get(job.recipeId);
+    const digest = digestRecipe(recipe);
+    if (digest !== job.proposed.digest) throw new Error("La receta cambió desde la propuesta; hay que re-confirmar.");
+    this._ev(job, "confirmacion", `${by} confirmó la ruta propuesta y la receta ${recipe.id} (${digest}).`);
+    job.confirmedBy = { by, at: nowIso(), digest };
+    // La confirmación habilita ejecutar en ENSAYO (aún no emite). El ensayo lo pide la persona aparte.
+    job.state = "confirmada";
+    return this.publicJob(job);
+  }
+
+  /**
+   * RUTA A (sin Sonnet): hay una receta CONFIABLE (trusted). Se ejecuta directamente con ella.
+   * Si FALLA (el portal cambió, un selector ya no existe, resultado incierto…), se DEGRADA la
+   * receta y se ESCALA a Sonnet (descubrimiento) en el mismo trabajo: "si un intento falla,
+   * se llama a Sonnet, aunque la receta fuera conocida".
+   * Éxito → queda en `ensayada` como cualquier ensayo.
+   */
+  async _rehearseRealKnown(job, { recipe, ticket, profile, readModel, exploreModel }) {
+    try {
+      if (this._deadlineRefusal(job, recipe)) return this.publicJob(job);
+      job.profile = profile;
+      const cv = computeValues(recipe, ticket, profile || {});
+      if (cv.missing.length) {
+        job.state = "necesita_datos";
+        this._ev(job, "valores", `Faltan para el portal: ${cv.missing.join(", ")}.`);
+        return this.publicJob(job);
+      }
+      cv.values.profile = profile || {};
+      job.values = cv.values;
+
+      await this._startSession(job);
+      const out = await this._runPhase(job, { recipe, mode: "rehearse", startIndex: 0 });
+      this._ev(job, "ensayo", `Ensayo (ruta A, sin Sonnet): ${out.status} — ${out.message || ""}`);
+
+      if (out.status === "needs_captcha") return this._afterPhase(job, out, { mode: "rehearse" });
+      if (out.status === "ready") return this._afterPhase(job, out, { mode: "rehearse" });
+
+      // FALLÓ la receta conocida → degradar y escalar a Sonnet.
+      const failed = this.store.get(job.recipeId) || recipe;
+      this.store.put(demoteOnFailure(failed, { at: nowIso(), reason: `Ensayo con receta conocida falló: ${out.status}` }));
+      this._ev(job, "resolucion", `La receta conocida falló (${out.status}: ${out.message}). Se degrada y se ESCALA a Sonnet (descubrimiento).`);
+      await this._closeSession(job);
+      return await this._discoverReal(job, { read: ticket, profile, readModel, exploreModel });
+    } catch (e) {
+      job.state = "error"; this._ev(job, "error", e.message); return this.publicJob(job);
+    }
+  }
+
+  /** ENSAYO real: llena el portal real y se detiene antes del clic final (no emite).
+   *  Si el ensayo llega a una PÁGINA SIGUIENTE (p. ej. tras "BUSCAR TICKET"), re-descubre en
+   *  solo lectura esa página y EXTIENDE la receta con sus pasos (multipágina), dentro del presupuesto.
+   *  CAPTCHA = PASO HUMANO: si la receta trae un `human_captcha`, la sesión se PAUSA en ese punto
+   *  (state "needs_captcha"), se entrega un enlace en vivo de ESA pestaña y `resumeCaptcha` sigue
+   *  desde el paso siguiente en la MISMA sesión. */
+  async rehearseReal(jobId) {
+    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
+    if (!job.confirmedBy) throw new Error("Falta confirmación del backend antes de ensayar.");
+    const recipe = this.store.get(job.recipeId);
+    if (this._deadlineRefusal(job, recipe)) return this.publicJob(job);
+    const { values, missing } = computeValues(recipe, job.ticket, job.profile || {});
+    if (missing.length) { job.state = "necesita_datos"; this._ev(job, "valores", `Faltan para el portal: ${missing.join(", ")}.`); return this.publicJob(job); }
+    values.profile = job.profile || {};
+    job.values = values;
+
+    await this._startSession(job);
+    const out = await this._runPhase(job, { recipe, mode: "rehearse", startIndex: 0 });
+    this._ev(job, "ensayo", `Ensayo: ${out.status} — ${out.message || ""}`);
+    return this._afterPhase(job, out, { mode: "rehearse" });
+  }
+
+  /** ENVÍO real: UN clic final, después solo lectura. Requiere confirmación + receta promovida. */
+  async submitReal(jobId) {
+    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
+    if (!job.confirmedBy) throw new Error("Falta confirmación del backend. No se envía.");
+    const recipe = this.store.get(job.recipeId);
+    if (recipe.status !== "trusted") throw new Error("La receta no está promovida (3 ensayos + 3 aprobaciones en producción). No se permite envío real.");
+    if (this._deadlineRefusal(job, recipe)) return this.publicJob(job);
+    const { values } = computeValues(recipe, job.ticket, job.profile || {});
+    values.profile = job.profile || {};
+    job.values = values;
+    job.submissionReservedAt = nowIso();
+    this._ev(job, "envio", "Envío reservado (no se repetirá). Un clic final; después solo lectura.");
+    await this._startSession(job);
+    const out = await this._runPhase(job, { recipe, mode: "submit", startIndex: 0 });
+    job.submission = out;
+    if (out.status === "needs_captcha") {
+      // El envío quedó en pausa humana ANTES del clic final (no se emitió nada).
+      job.state = "needs_captcha"; job.mode = "submit";
+      job.captcha = { liveUrl: out.liveUrl || null, expiresAt: out.expiresAt || null, hint: out.pendingCaptcha?.hint || "CAPTCHA", url: out.pendingCaptcha?.url || "" };
+      this._ev(job, "captcha", `CAPTCHA en el envío: la persona lo resuelve en la sesión en vivo (${out.liveUrl || "sin enlace"}). No se emitió nada.`);
+      return this.publicJob(job);
+    }
+    if (out.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", `Solicitud enviada. El portal confirmó: ${out.message}`); }
+    else if (out.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
+    else { job.state = "detenida"; this._ev(job, "envio", `Envío detenido: ${out.status} — ${out.message}`); }
+    await this._closeSession(job);
+    return this.publicJob(job);
+  }
+
+  // ── sesión viva + pausa CAPTCHA (una por trabajo) ───────────────────────────────
+  /** Rechazo pre-vuelo por fecha: si el ticket está fuera de la ventana facturable, no se abre el navegador. */
+  _deadlineRefusal(job, recipe) {
+    const dl = checkDeadline(recipe, job.ticket);
+    if (dl.allowed) return false;
+    job.state = "fuera_de_ventana";
+    this._ev(job, "valores", `Fuera de la ventana de facturación: ${dl.reason}`);
+    return true;
+  }
+
+  async _startSession(job) {
+    if (job.session) return job.session;
+    const s = new BrowserlessSession({ token: this.env.BROWSERLESS_TOKEN, timeoutMs: this.env.BROWSERLESS_SESSION_TIMEOUT_MS || undefined });
+    await s.start();
+    await s.attach();
+    job.session = s;
+    return s;
+  }
+  async _closeSession(job) {
+    if (job.session) { try { await job.session.close(); } catch {} job.session = null; }
+  }
+  /** Corre una fase de la receta en la sesión viva. `startIndex` = dónde reanudar (tras un CAPTCHA). */
+  async _runPhase(job, { recipe, mode, startIndex }) {
+    const session = job.session;
+    const { outcome } = await runRecipeReal({ recipe, values: job.values, mode, session, startIndex, ticket: job.ticket });
+    return outcome;
+  }
+  /**
+   * Se llama con el outcome de una fase. Si PEDIR CAPTCHA → deja el trabajo en "needs_captcha"
+   * con `liveUrl` para la MISMA pestaña. Si terminó bien → ensayo/resultado normal.
+   */
+  async _afterPhase(job, out, { mode }) {
+    const recipe = this.store.get(job.recipeId);
+    if (out.status === "needs_captcha") {
+      job.state = "needs_captcha"; job.mode = mode;
+      job.captcha = { liveUrl: out.liveUrl || null, expiresAt: out.expiresAt || null, hint: out.pendingCaptcha?.hint || "CAPTCHA", url: out.pendingCaptcha?.url || "", stepIndex: out.stepIndex };
+      job.pausedStepIndex = out.stepIndex;
+      // Conservar el log de lo que el ejecutor hizo ANTES de pausar (el UI lo muestra).
+      job.rehearsal = { ...(job.rehearsal || {}), status: out.status, message: out.message, log: out.log || [], url: out.url || null, mismatches: out.mismatches || [] };
+      this._ev(job, "captcha", `CAPTCHA: pausa humana. La persona lo resuelve en la sesión en vivo (${out.liveUrl || "sin enlace"}); después "Ya lo resolví" reanuda la MISMA sesión en el paso ${out.stepIndex + 1}. No se emitió nada.`);
+      return this.publicJob(job);
+    }
+    job.captcha = null;
+    job.rehearsal = out;
+
+    // ¿Llegó a una página siguiente? (el ensayo terminó en "ready" sin final y la URL cambió)
+    const hasFinal = recipe.steps.some(s => s.op === "final");
+    const landedUrl = out.url || out.readBackUrl;
+    if (mode === "rehearse" && !hasFinal && out.status === "ready" && landedUrl && landedUrl !== recipe.entryUrl) {
+      this._ev(job, "ensayo", `El ensayo llegó a una página siguiente: ${landedUrl}. Descubriendo (solo lectura) para extender la receta.`);
+      try {
+        // Usar la MISMA sesión viva si existe (conserva el estado que no vive en la URL).
+        const port = job.session ? createSessionDiscovery(job.session) : createBrowserlessRealPort({ token: this.env.BROWSERLESS_TOKEN, env: this.env });
+        const disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: landedUrl, ticket: job.ticket, profile: job.profile, env: this.env, model: this.env.ANTHROPIC_EXPLORE_MODEL });
+        this._ev(job, "descubrimiento", `Página 2 recorrida: ${disc.path.join(" → ")}`);
+        // Si la página 2 trae un CAPTCHA, el explorador lo habrá marcado con human_captcha en su receta.
+        if (disc.recipe && disc.recipe.steps.some(s => s.op !== "goto")) {
+          const extended = extendRecipe(recipe, disc.recipe, landedUrl);
+          const v = validateRecipe(extended);
+          if (v.ok) { this.store.put(extended); recipe = this.store.get(recipe.id); this._ev(job, "exploracion", `Receta extendida a página 2 (${extended.steps.length} pasos).`); }
+          else this._ev(job, "exploracion", `Extensión inválida: ${v.errors.join("; ")}`);
+        } else this._ev(job, "exploracion", `No se pudo extender la página 2: ${disc.notes || "sin propuesta"}`);
+      } catch (e) { this._ev(job, "exploracion", `Extensión falló: ${e.message}`); }
+    }
+
+    if (mode === "rehearse") {
+      // FALLO del ensayo → se ESCALA a Sonnet una vez (descubrimiento) si todavía no se escaló
+      // en este trabajo. Si ya se escaló (evita bucles), se cae a revisión humana.
+      const failed = out.status !== "ready" && out.status !== "needs_captcha";
+      if (failed && !job.escalated) {
+        job.escalated = true;
+        this._ev(job, "ensayo", `Ensayo falló (${out.status}: ${out.message}). Se ESCALA a Sonnet para redescribir el portal.`);
+        await this._closeSession(job);
+        return await this._discoverReal(job, { read: job.ticket, profile: job.profile, exploreModel: this.env.ANTHROPIC_EXPLORE_MODEL });
+      }
+      job.state = "ensayada";
+      const clean = out.status === "ready" && (out.mismatches || []).length === 0;
+      this._ev(job, "ensayo", clean ? "Ensayo real limpio: todo verificado; falta el clic final." : `Ensayo real: ${out.status} — ${out.message}${(out.mismatches || []).length ? " · desajustes: " + out.mismatches.map(m => m.selector).join(", ") : ""}`);
+      if (out.status === "uncertain") {
+        job.state = "requiere_revision_humana";
+        const partial = Boolean(recipe.steps.some(s => s.op === "fill") && (out.log || []).some(l => l.status === "ok"));
+        job.clientMessage = partial ? "Encontramos tu ticket y dimos el primer paso; falta un tramo que estamos revisando. Te avisamos." : "Recibimos tu solicitud; la estamos revisando. Te avisamos.";
+        job.internalAlert = { needsLookInto: true, at: nowIso(), reason: out.message, recipeId: recipe.id, lastUrl: out.url || null };
+        this._ev(job, "fallback", `Revisión humana requerida. Cliente: "${job.clientMessage}". Alerta interna: alerta creada.`);
+      }
+    }
+    await this._closeSession(job);
+    return this.publicJob(job);
+  }
+
+  /**
+   * La persona dice "Ya lo resolví". Reanuda la MISMA sesión desde el paso SIGUIENTE al
+   * human_captcha que pausó, y sigue el ensayo o el envío según `job.mode`.
+   */
+  async resumeCaptcha(jobId, { by = "persona" } = {}) {
+    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
+    if (job.state !== "needs_captcha") throw new Error("Este trabajo no está esperando un CAPTCHA.");
+    if (!job.session) throw new Error("La sesión en vivo se perdió; hay que re-ensayar desde cero.");
+    const recipe = this.store.get(job.recipeId);
+    const start = (job.pausedStepIndex ?? -1) + 1;
+    this._ev(job, "captcha", `${by} dijo "ya lo resolví". Reanudando la misma sesión en el paso ${start + 1}/${recipe.steps.length} (${job.mode}).`);
+    job.captcha = null; job.state = job.mode === "submit" ? "enviando" : "ensayando";
+
+    // ¿La receta era PARCIAL (el human_captcha era el último paso real; sólo queda el `result`)?
+    // Entonces no hay "lo de después" en la receta: hay que APRENDERLO sobre la página actual de
+    // la sesión (la persona acaba de resolver el CAPTCHA). No ejecutamos el `result` (daría un
+    // "incierto" falso, porque aún no hay clic final ni señal de éxito).
+    const remaining = recipe.steps.slice(start);
+    const partialRecipe = remaining.every(s => s.op === "result");
+    let out;
+    if (partialRecipe) {
+      out = { status: "ready", finalAttempted: false, mismatches: [], log: [], url: null };
+      try { out.url = await job.session.evaluate("location.href"); } catch {}
+      this._ev(job, "captcha", `Receta parcial: el CAPTCHA era el último paso. La sesión quedó en ${out.url || "(url desconocida)"}; aprendiendo lo que sigue.`);
+    } else {
+      out = await this._runPhase(job, { recipe, mode: job.mode, startIndex: start });
+    }
+
+    if (job.mode === "submit") {
+      job.submission = out;
+      if (out.status === "needs_captcha") return this._afterPhase(job, out, { mode: "submit" });
+      if (out.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", `Solicitud enviada. El portal confirmó: ${out.message}`); }
+      else if (out.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
+      else { job.state = "detenida"; this._ev(job, "envio", `Envío detenido: ${out.status} — ${out.message}`); }
+      await this._closeSession(job);
+      return this.publicJob(job);
+    }
+
+    // ensayo
+    job.rehearsal = out;
+    if (out.status === "needs_captcha") return this._afterPhase(job, out, { mode: "rehearse" });
+
+    // TRAS EL CAPTCHA: aprender lo que sigue (extender la receta) si aún no tenía `final`.
+    // Se descubre en la MISMA sesión viva: la persona ACABA de resolver el CAPTCHA ahí, así que
+    // esta pestaña trae el estado (cookie/página) ya pasada — un navegador nuevo volvería a pedirlo.
+    let currentRecipe = recipe;
+    const hasFinal = currentRecipe.steps.some(s => s.op === "final");
+    if (!hasFinal && out.url) {
+      this._ev(job, "captcha", `Tras el CAPTCHA la sesión quedó en ${out.url}. Descubriendo (solo lectura) para completar la receta.`);
+      try {
+        const port = job.session ? createSessionDiscovery(job.session) : createBrowserlessRealPort({ token: this.env.BROWSERLESS_TOKEN, env: this.env });
+        const disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: out.url, ticket: job.ticket, profile: job.profile, env: this.env, model: this.env.ANTHROPIC_EXPLORE_MODEL });
+        this._ev(job, "descubrimiento", `Continuación recorrida: ${disc.path.join(" → ")}`);
+        if (disc.recipe && disc.recipe.steps.some(s => s.op !== "goto")) {
+          const extended = extendRecipe(currentRecipe, disc.recipe, out.url);
+          const v = validateRecipe(extended);
+          if (v.ok) { this.store.put(extended); currentRecipe = this.store.get(currentRecipe.id); this._ev(job, "exploracion", `Receta extendida tras el CAPTCHA (${extended.steps.length} pasos).`); }
+          else this._ev(job, "exploracion", `Extensión inválida: ${v.errors.join("; ")}`);
+        } else this._ev(job, "exploracion", `No se pudo extender tras el CAPTCHA: ${disc.notes || "sin propuesta"}`);
+      } catch (e) { this._ev(job, "exploracion", `Extensión tras CAPTCHA falló: ${e.message}`); }
+    }
+
+    const clean = out.status === "ready" && (out.mismatches || []).length === 0;
+    const updated = recordRehearsal(currentRecipe, { clean, at: nowIso() });
+    this.store.put(updated);
+    job.state = "ensayada";
+    this._ev(job, "ensayo", clean ? "Ensayo real limpio tras el CAPTCHA." : `Ensayo real: ${out.status} — ${out.message || ""}`);
+    job.promotion = promotionStatus(updated, this.env);
+    await this._closeSession(job);
+    return this.publicJob(job);
+  }
+
+  async _run(job) {
+    const ticketInput = job.ticketInput;
+    // 1) LECTURA (IA por ticket)
+    const reading = await readTicket({ file: { demoFields: ticketInput.fields }, env: this.env });
+    job.ticket = reading.fields;
+    if (reading.missing.length) {
+      job.state = "necesita_datos";
+      this._ev(job, "lectura", `Faltan datos del ticket: ${reading.missing.join(", ")}.`);
+      return;
+    }
+    this._ev(job, "lectura", `Leído por ${reading.model}.`);
+
+    // 1b) ¿El ticket pide factura SIN portal electrónico (WhatsApp / teléfono)?
+    const manual = detectManualChannel(ticketInput.fields);
+    if (manual) {
+      job.state = "canal_manual";
+      job.manual = manual;
+      this._ev(job, "resolucion", `Este comercio no factura en línea. Canal: ${manual.kind} ${manual.target}. Salida asistida: la persona envía sus datos por ese canal.`);
+      return;
+    }
+
+    // 2) RESOLUCIÓN (sin IA)
+    const res = resolveMerchant(reading.fields, this.env, this.store.all());
+    job.match = { matched: res.matched, why: res.why || [], score: res.score };
+    if (!res.matched) {
+      job.path = "B";
+      this._ev(job, "resolucion", "No hay receta para este comercio → exploración.");
+      return this._explore(job, ticketInput.profile);
+    }
+    job.recipeId = res.recipeId;
+    job.profile = ticketInput.profile;
+    if (res.trusted) { job.path = "A"; this._ev(job, "resolucion", "Receta promovida → ejecución sin IA (ruta A)."); return this._rehearse(job, "A"); }
+    job.path = "B";
+    this._ev(job, "resolucion", res.reason);
+    // Ya hay una receta en borrador: se usa la existente para ensayar/promover.
+    return this._rehearse(job, "B");
+  }
+
+  async _explore(job, profile) {
+    const portal = this._portalFor(job.ticket, { captchaSolvable: true });
+    const exploration = await explorePortal({ browser: portal.browser, ticket: job.ticket, profile, env: this.env });
+    const check = validateRecipe(exploration.recipe);
+    if (!check.ok) {
+      job.state = "rechazada";
+      this._ev(job, "exploracion", `La receta propuesta NO es válida: ${check.errors.join("; ")}`);
+      return;
+    }
+    this._ev(job, "exploracion", `Receta propuesta por ${exploration.model}: ${exploration.recipe.id} v${exploration.recipe.version}.`);
+    this.store.put(exploration.recipe);
+    job.recipeId = exploration.recipe.id;
+    job.profile = profile;
+    return this._rehearse(job, "B");
+  }
+
+  async _rehearse(job, path) {
+    const recipe = this.store.get(job.recipeId);
+    if (!recipe) { job.state = "sin_receta"; return; }
+    const { values, missing } = computeValues(recipe, job.ticket, job.profile || {});
+    if (missing.length) { job.state = "necesita_datos"; this._ev(job, "valores", `Faltan para el portal: ${missing.join(", ")}.`); return; }
+    values.profile = job.profile || {};
+    job.values = values;
+
+    const portal = this._portalFor(job.ticket, { captchaSolvable: job.ticketInput.captchaSolvable !== false });
+    const out = await runRecipe({ recipe, values, mode: "rehearse", browser: portal.browser });
+    job.rehearsal = out;
+
+    if (out.status === "needs_human" || out.status === "needs_registration") {
+      job.state = out.status === "needs_human" ? "requiere_persona" : "requiere_registro";
+      job.gate = out.signals.find(s => s.kind === "need_human") || { reason: out.status };
+      this._ev(job, "ensayo", `Puerta: ${job.gate.reason}. Se pide ayuda a la persona (misma sesión).`);
+      return;
+    }
+
+    const clean = out.status === "ready" && out.mismatches.length === 0;
+    const updated = recordRehearsal(recipe, { clean, at: nowIso() });
+    this.store.put(updated);
+    this._ev(job, "ensayo", clean ? "Ensayo limpio: todo capturado y verificado; falta solo el clic final (no se dio)." : `Ensayo con desajustes: ${out.mismatches.map(m => m.selector).join(", ")}.`);
+
+    const promo = promotionStatus(updated, this.env);
+    job.promotion = promo;
+    if (promo.eligible) {
+      // Marca promovida (simula aprobaciones ya registradas si el umbral se cumple en prueba).
+      await this._maybeAutoApprove(job);
+    } else {
+      job.state = "listo_para_aprobar";
+      this._ev(job, "promocion", `Evidencia: ${promo.cleanRehearsals}/${promo.threshold.cleanRehearsals} ensayos, ${promo.approvals}/${promo.threshold.approvals} aprobaciones (modo ${this.threshold()}).`);
+    }
+  }
+
+  /** El humano resuelve la puerta (CAPTCHA/registro) y continúa la misma sesión: se re-ensaya. */
+  async resolveGate(jobId, { by = "persona" } = {}) {
+    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
+    this._ev(job, "puerta", `La persona resolvió la puerta (${by}). Se reanuda el ensayo en la misma sesión.`);
+    job.gate = null;
+    // El portal ahora deja pasar al haberse resuelto el CAPTCHA por la persona.
+    const recipe = this.store.get(job.recipeId);
+    const portal = this._portalFor(job.ticket, { captchaSolvable: true });
+    portal.resolveCaptchaByPerson();
+    const out = await runRecipe({ recipe, values: job.values, mode: "rehearse", browser: portal.browser });
+    job.rehearsal = out;
+    const clean = out.status === "ready" && out.mismatches.length === 0;
+    const updated = recordRehearsal(recipe, { clean, at: nowIso() });
+    this.store.put(updated);
+    this._ev(job, "ensayo", clean ? "Ensayo limpio tras la ayuda." : "El ensayo sigue con desajustes.");
+    job.promotion = promotionStatus(updated, this.env);
+    if (job.promotion.eligible) await this._maybeAutoApprove(job);
+    else { job.state = "listo_para_aprobar"; }
+    return this.publicJob(job);
+  }
+
+  /** Aprobación humana sobre la versión exacta (digest). */
+  async approve(jobId, { by = "revisor" } = {}) {
+    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
+    const recipe = this.store.get(job.recipeId);
+    const digest = digestRecipe(recipe);
+    const approved = recordApproval(recipe, { by, digest, at: nowIso() });
+    this.store.put(approved);
+    this._ev(job, "aprobacion", `${by} aprobó la receta ${approved.id} v${approved.version} (${digest}).`);
+    const promo = promotionStatus(approved, this.env);
+    job.promotion = promo;
+    if (promo.eligible) {
+      const trusted = { ...approved, status: "trusted" };
+      this.store.put(trusted);
+      this._ev(job, "promocion", `Receta PROMOVIDA (${promo.cleanRehearsals} ensayos, ${promo.approvals} aprobaciones). Los próximos tickets usan ruta A sin IA.`);
+      job.state = "promovida";
+    } else {
+      job.state = "listo_para_aprobar";
+      this._ev(job, "promocion", `Aún no: ${promo.cleanRehearsals}/${promo.threshold.cleanRehearsals} ensayos, ${promo.approvals}/${promo.threshold.approvals} aprobaciones.`);
+    }
+    return this.publicJob(job);
+  }
+
+  async _maybeAutoApprove(job) {
+    job.state = "listo_para_aprobar";
+    this._ev(job, "promocion", "Ensayos suficientes. Falta aprobación humana para promover.");
+  }
+
+  /** Envío real (solo si la receta está promovida). Reserva antes; un clic; luego solo lectura. */
+  async submit(jobId) {
+    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
+    const recipe = this.store.get(job.recipeId);
+    const promo = promotionStatus(recipe, this.env);
+    if (!(recipe.status === "trusted" && promo.eligible)) throw new Error("La receta no está promovida: no se permite envío real.");
+    job.submissionReservedAt = nowIso();
+    this._ev(job, "envio", "Envío reservado (no se repetirá). Un clic final; después solo lectura.");
+    const portal = this._portalFor(job.ticket, { captchaSolvable: true });
+    const out = await runRecipe({ recipe, values: job.values, mode: "submit", browser: portal.browser });
+    job.submission = out;
+    if (out.status === "submitted") {
+      job.state = "enviada";
+      const r = this.store.get(job.recipeId); r.evidence.successCount = (r.evidence.successCount || 0) + 1; this.store.put(r);
+      this._ev(job, "envio", `Solicitud enviada (ref: ${out.reference}). El portal confirmó.`);
+    } else if (out.status === "uncertain") {
+      job.state = "incierta";
+      const demoted = demoteOnFailure(this.store.get(job.recipeId), { at: nowIso(), reason: "Resultado incierto" });
+      this.store.put(demoted);
+      this._ev(job, "envio", "Resultado incierto: NO se reintenta. Receta degradada a draft.");
+    } else {
+      job.state = "detenida";
+      const demoted = demoteOnFailure(this.store.get(job.recipeId), { at: nowIso(), reason: out.message });
+      this.store.put(demoted);
+      this._ev(job, "envio", `Envío detenido: ${out.message}. Receta degradada.`);
+    }
+    return this.publicJob(job);
+  }
+
+  publicJob(job) {
+    const recipe = job.recipeId ? this.store.get(job.recipeId) : null;
+    return {
+      id: job.id, state: job.state, path: job.path,
+      manual: job.manual || null,
+      clientMessage: job.clientMessage || null,
+      internalAlert: job.internalAlert || null,
+      discoveryPath: job.discoveryPath || null,
+      proposed: job.proposed || null,
+      confirmedBy: job.confirmedBy || null,
+      recipeId: job.recipeId, recipeStatus: recipe?.status, recipeVersion: recipe?.version,
+      promotion: job.promotion || (recipe ? promotionStatus(recipe, this.env) : null),
+      match: job.match, gate: job.gate || null,
+      captcha: job.captcha || null,
+      steps: job.rehearsal?.log?.slice(-40) || [],
+      result: job.rehearsal ? { status: job.rehearsal.status, message: job.rehearsal.message, mismatches: job.rehearsal.mismatches } : null,
+      submission: job.submission ? { status: job.submission.status, message: job.submission.message, reference: job.submission.reference } : null,
+      events: this.events.filter(e => e.jobId === job.id),
+      threshold: this.threshold(),
+    };
+  }
+
+  publicStore() {
+    return this.store.all().map(r => ({
+      id: r.id, version: r.version, status: r.status, name: r.name,
+      steps: r.steps.length, gates: r.gates, evidence: r.evidence,
+      promotion: promotionStatus(r, this.env), verified: r.verified, digest: digestRecipe(r),
+    }));
+  }
+
+  /** Cola de revisión humana: trabajos que quedaron en muro/fallback (con alerta interna). */
+  reviewList() {
+    return [...this.jobs.values()].filter(j => j.internalAlert || j.state === "requiere_revision_humana" || j.state === "canal_manual")
+      .map(j => ({ id: j.id, state: j.state, clientMessage: j.clientMessage || null, internalAlert: j.internalAlert || null, recipeId: j.recipeId || null, manual: j.manual || null }))
+      .reverse();
+  }
+
+  /** Reintenta desde un muro: vuelve a arrancar el descubrimiento desde la foto (un nuevo intento). */
+  async retryFromWall(jobId) {
+    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
+    const ti = job.ticketInput || {};
+    if (!ti.bytes) throw new Error("Este trabajo no guarda la foto para reintentar (re-súbela).");
+    job.state = "recibido"; job.internalAlert = null; job.clientMessage = null; job.recipeId = null; job.proposed = null;
+    this._ev(job, "reintento", "Reintento manual desde revisión humana.");
+    Promise.resolve().then(() => this._runReal(job, ti)).catch(e => { job.state = "error"; this._ev(job, "error", e?.message || "error"); });
+    return this.publicJob(job);
+  }
+
+  _ev(job, stage, message) { this.events.push({ at: nowIso(), jobId: job.id, stage, message }); }
+}
+
+function rid() { return "job_" + Math.random().toString(36).slice(2, 10); }
+function nowIso() { return new Date().toISOString(); }
+
+function stepKeys(s) {
+  if (!s) return [];
+  if (s.op === "fill" || s.op === "selectOption") {
+    const out = [];
+    if (s.selector) out.push("sel:" + s.selector);
+    const v = String(s.op === "selectOption" ? (s.label ?? s.value ?? "") : (s.value ?? ""));
+    const m = v.match(/\{\{\s*([^}]+?)\s*\}\}/);
+    if (m) out.push("field:" + m[1].trim());
+    return out;
+  }
+  if (s.op === "clickText") return s.text ? ["text:" + s.text] : [];
+  if (s.op === "click") return s.selector ? ["sel:" + s.selector] : [];
+  return [];
+}
+
+/**
+ * Extiende la receta con los pasos de una pagina siguiente (sin duplicar goto inicial ni result final).
+ * DEDUPE: si la extension RE-APRENDE un paso que ya estaba antes (mismo CONTROL o mismo CAMPO),
+ * se queda SOLO con el nuevo (se elimina el viejo del tramo previo).
+ */
+function extendRecipe(recipe, page2, landedUrl) {
+  const p2steps = (page2.steps || []).filter(s => s.op !== "goto");
+  let base = (recipe.steps || []).filter((s, i, arr) => !(s.op === "result" && i === arr.length - 1));
+  const p2keys = new Set();
+  for (const s of p2steps) for (const k of stepKeys(s)) p2keys.add(k);
+  if (p2keys.size) base = base.filter(s => !stepKeys(s).some(k => p2keys.has(k)));
+  const fields = [...(recipe.fields || [])];
+  for (const f of page2.fields || []) if (!fields.some(x => x.key === f.key)) fields.push(f);
+  const signals = [...(recipe.signals || []), ...(page2.signals || []).filter(s => !(recipe.signals || []).some(x => x.match === s.match))];
+  return {
+    ...recipe,
+    version: (recipe.version || 1) + 1,
+    status: "draft",
+    fields,
+    steps: [...base, ...p2steps, { op: "result", timeoutMs: 6000 }],
+    signals,
+    evidence: { ...(recipe.evidence || {}), cleanRehearsals: 0, mismatches: 0, approvals: [] },
+    verified: { ...(recipe.verified || {}), what: [...((recipe.verified || {}).what || []), "Extendida a pagina 2 por descubrimiento"] },
+  };
+}
+
+export const extendRecipeForTest = (recipe, page2, landedUrl) => extendRecipe(recipe, page2, landedUrl);
+
+export function detectManualChannel(fields) {
+  const text = String(fields?.receiptText || "");
+  const phone = (text.match(/(?:\+?52\s*)?(?:\d[ .-]{0,2}){10,}/) || [])[0];
+  const asksForData = /(env[ií]e|enviar|mande|mandar)[^.]{0,60}(datos|foto del ticket|su ticket)/i.test(text)
+    || /factura[^.]{0,20}(al|a\s+el)\s*(n[uú]mero|whatsapp|\d)/i.test(text);
+  if (!asksForData || !phone) return null;
+  const target = phone.replace(/[ .-]/g, "");
+  const sameDay = /factura al d[ií]a/i.test(text);
+  return {
+    kind: "whatsapp",
+    target,
+    sameDay,
+    instructions: `Este comercio no tiene portal de facturación en línea: pide tus datos por WhatsApp al ${target}.${sameDay ? " Solo el mismo día." : ""}`,
+    // Mensaje que la app podría preparar/enviar por WhatsApp (dato no fiscal de más).
+    draft: `Hola, quiero facturar mi ticket. Datos: RFC {rfc}, {legalName}, CP {postalCode}, régimen {taxRegime}, uso {cfdiUse}. Adjunto foto del ticket.`,
+  };
+}
+

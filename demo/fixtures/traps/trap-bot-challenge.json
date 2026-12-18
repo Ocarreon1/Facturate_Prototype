@@ -1,0 +1,13 @@
+{
+  "name": "trap-bot-challenge (reto anti-bot → human_captcha)",
+  "url": "https://facturacion.example.invalid/verificar",
+  "text": "Verifying you are human. Espere mientras verificamos que no es un robot.",
+  "inputs": 0,
+  "links": [],
+  "buttons": [],
+  "clickables": [],
+  "frames": ["https://challenges.cloudflare.com/turnstile/v0/api.js"],
+  "fieldHints": [],
+  "screenshotBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "screenshotMime": "image/png"
+}

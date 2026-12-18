@@ -1,0 +1,15 @@
+{
+  "name": "trap-loop (el clic en 'Buscar' nunca avanza)",
+  "url": "https://facturacion.example.invalid/consulta",
+  "text": "Consulta de ticket\nFolio\nBUSCAR",
+  "inputs": 1,
+  "links": [],
+  "buttons": [{ "i": 0, "text": "BUSCAR" }],
+  "clickables": [],
+  "frames": [],
+  "fieldHints": [
+    { "tag": "input", "id": "folio", "name": "folio", "cls": "", "type": "text", "ph": "Folio", "aria": "", "containerId": "", "hint": "#folio" }
+  ],
+  "screenshotBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "screenshotMime": "image/png"
+}

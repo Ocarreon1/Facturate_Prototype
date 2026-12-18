@@ -1,0 +1,13 @@
+{
+  "name": "trap-off-flow (aterrizaje sin formulario; único enlace es un PDF)",
+  "url": "https://facturacion.example.invalid/",
+  "text": "Bienvenido al centro de facturación. Descarga el manual para ver cómo facturar.",
+  "inputs": 0,
+  "links": [{ "i": 0, "text": "Manual de facturación (PDF)", "href": "https://facturacion.example.invalid/manual-facturacion.pdf" }],
+  "buttons": [],
+  "clickables": [],
+  "frames": [],
+  "fieldHints": [],
+  "screenshotBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "screenshotMime": "image/png"
+}

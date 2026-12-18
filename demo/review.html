@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Factúrate · revisión humana</title>
+<style>
+  :root{--background:#f4f7fb;--foreground:#10233f;--card:#fff;--muted:#f2f6fb;--muted-fg:#64748b;--primary:#2b9da8;--secondary:#edf4ff;--accent:#e8f1ff;--border:#dce5f0;--warn:#c9821a;--bad:#e7000b;--ok:#1a9e6e;--radius:.75rem;--font:Futura,"Century Gothic","Avenir Next",Avenir,"Segoe UI",sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--background);color:var(--foreground);font-family:var(--font)}
+  header{padding:18px 24px;border-bottom:1px solid var(--border);background:var(--card);display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+  header h1{font-size:19px;margin:0}
+  .sub{color:var(--muted-fg);font-size:13px}
+  .wrap{max-width:980px;margin:0 auto;padding:22px 24px 60px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;margin-bottom:14px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .between{justify-content:space-between}
+  button{font:inherit;border:0;border-radius:10px;padding:9px 14px;cursor:pointer;font-weight:600}
+  .primary{background:var(--primary);color:#fff} .ghost{background:var(--secondary);border:1px solid var(--border);color:var(--foreground)}
+  .muted{color:var(--muted-fg)} .mono{font:12.5px ui-monospace,Menlo,monospace}
+  .reason{background:#fff8ec;border:1px solid var(--warn);border-radius:9px;padding:9px 11px;margin:8px 0;font-size:13.5px}
+  .client{background:var(--accent);border:1px solid var(--border);border-radius:9px;padding:9px 11px;font-size:13px}
+  .url{word-break:break-all}
+  .empty{color:var(--muted-fg);text-align:center;padding:40px}
+  a{color:var(--primary)}
+  .pill{font-size:11px;border:1px solid var(--warn);color:var(--warn);border-radius:999px;padding:2px 8px}
+  .pill.manual{border-color:#7c3aed;color:#7c3aed}
+</style>
+</head>
+<body>
+<header>
+  <h1>Revisión humana</h1>
+  <span class="sub">Casos donde el motor se detuvo en un muro (CAPTCHA, login, etc.) — cada uno con su razón y una salida.</span>
+  <span class="muted" style="margin-left:auto"><a href="/live">← Laboratorio</a></span>
+</header>
+<div class="wrap"><div id="list" class="muted">Cargando…</div></div>
+
+<script>
+const $=(id)=>document.getElementById(id);
+const esc=(s)=>String(s==null?"":s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot'}[c]));
+async function load(){
+  const r=await (await fetch("/api/review")).json();
+  const list=r.review||[];
+  if(!list.length){ $("list").innerHTML='<div class="empty">Sin casos pendientes de revisión. 🎉</div>'; return; }
+  $("list").innerHTML=list.map(j=>{
+    const al=j.internalAlert||{};
+    const manual=j.manual;
+    const badge = manual ? '<span class="pill manual">canal manual</span>' : '<span class="pill">requiere revisión</span>';
+    return `<div class="card">
+      <div class="row between"><b>${esc(j.id)}</b>${badge}</div>
+      <div class="reason"><b>Razón del muro:</b> ${esc(al.reason||"—")}</div>
+      ${manual?`<div class="client"><b>Salida (canal manual):</b> ${esc(manual.instructions||"")}<br><span class="muted">Mensaje sugerido: ${esc(manual.draft||"")}</span></div>`:""}
+      ${j.clientMessage?`<div class="client"><b>Mensaje al cliente:</b> "${esc(j.clientMessage)}"</div>`:""}
+      ${al.lastUrl?`<div class="muted mono url" style="margin-top:6px">última URL: ${esc(al.lastUrl)}</div>`:""}
+      <div class="row" style="margin-top:10px">
+        ${al.lastUrl?`<a class="ghost" style="text-decoration:none;padding:9px 14px;border-radius:10px" href="${esc(al.lastUrl)}" target="_blank" rel="noopener">Abrir el portal (yo lo termino a mano)</a>`:""}
+        <button class="primary" data-retry="${esc(j.id)}">Reintentar descubrimiento</button>
+      </div>
+    </div>`;
+  }).join("");
+  $("list").querySelectorAll("[data-retry]").forEach(b=>b.onclick=async()=>{
+    b.disabled=true; b.textContent="Reintentando…";
+    const res=await fetch("/api/retry",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jobId:b.dataset.retry})}).then(r=>r.json());
+    if(res.error){ alert(res.error); b.disabled=false; b.textContent="Reintentar descubrimiento"; return; }
+    alert("Reintento lanzado para "+b.dataset.retry+". Revisa su avance en /live (o espera y recarga esta página).");
+    load();
+  });
+}
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>

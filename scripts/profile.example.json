@@ -1,0 +1,9 @@
+{
+  "rfc": "XAXX010101000",
+  "legalName": "NOMBRE COMO APARECE EN TU CONSTANCIA",
+  "postalCode": "01000",
+  "taxRegime": "626 · Régimen Simplificado de Confianza",
+  "email": "tu-correo@example.invalid",
+  "cfdiUse": "G03 · Gastos en general",
+  "defaultPaymentMethod": "28 · Tarjeta de débito"
+}

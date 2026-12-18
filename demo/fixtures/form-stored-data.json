@@ -1,0 +1,16 @@
+{
+  "name": "form-stored-data (portal con datos guardados del cliente)",
+  "url": "https://facturacion.example.invalid/datos",
+  "text": "Datos fiscales guardados\nRFC\nRazón social\nConfirmar y continuar",
+  "inputs": 2,
+  "links": [],
+  "buttons": [{ "i": 0, "text": "Confirmar y continuar" }],
+  "clickables": [],
+  "frames": [],
+  "fieldHints": [
+    { "tag": "input", "id": "rfc", "name": "rfc", "cls": "", "type": "text", "ph": "RFC", "aria": "", "containerId": "", "hint": "#rfc" },
+    { "tag": "input", "id": "legalName", "name": "legalName", "cls": "", "type": "text", "ph": "Razón social", "aria": "", "containerId": "", "hint": "#legalName" }
+  ],
+  "screenshotBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "screenshotMime": "image/png"
+}

@@ -1,0 +1,17 @@
+{
+  "name": "form-multi-host (la facturación vive en un subdominio del comercio)",
+  "url": "https://facturacion.example.invalid/factura",
+  "text": "Facturación en línea\nFolio\nFecha\nTotal\nFACTURAR",
+  "inputs": 3,
+  "links": [{ "i": 0, "text": "Portal de facturación", "href": "https://facturacion.example.invalid/factura" }],
+  "buttons": [{ "i": 0, "text": "FACTURAR" }],
+  "clickables": [],
+  "frames": [],
+  "fieldHints": [
+    { "tag": "input", "id": "folio", "name": "folio", "cls": "", "type": "text", "ph": "Folio", "aria": "", "containerId": "", "hint": "#folio" },
+    { "tag": "input", "id": "fecha", "name": "fecha", "cls": "", "type": "text", "ph": "Fecha", "aria": "", "containerId": "", "hint": "#fecha" },
+    { "tag": "input", "id": "total", "name": "total", "cls": "", "type": "text", "ph": "Total", "aria": "", "containerId": "", "hint": "#total" }
+  ],
+  "screenshotBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "screenshotMime": "image/png"
+}

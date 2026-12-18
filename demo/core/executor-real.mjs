@@ -1,0 +1,201 @@
+// Factúrate · ejecutor REAL de receta, sobre UNA SESIÓN VIVA de Browserless (CDP).
+// Conduce una receta completa en un solo navegador: llena, relee cada campo, y en modo
+// "rehearse" se detiene antes del clic final; en "submit" da UN clic y luego solo observa.
+// No usa IA.
+//
+// CAPTCHA = PASO HUMANO. Un step `human_captcha` (o su alias `captcha`) NO se intenta resolver:
+// el ejecutor PAUSA la receta ahí, devuelve { status:"needs_captcha", stepIndex } y el orquestador
+// abre un enlace en vivo SOBRE ESTA MISMA SESIÓN (la pestaña que muestra el CAPTCHA). Cuando la
+// persona dice "ya lo resolví", se reanuda la misma sesión desde el SIGUIENTE índice: por eso un
+// CAPTCHA de imagen rotatoria (que cambia en cada carga) ya no falla — el código lo escribió la
+// persona en ESA página y no la recargamos.
+import { SELECT_OPTION_EVAL } from "./explorer-kit/widgets.mjs";
+import { BrowserlessSession, sleep } from "./browserless-session.mjs";
+import { isCaptchaStep, checkDeadline } from "./engine.mjs";
+
+export { isCaptchaStep };
+
+/**
+ * Normaliza la receta a pasos serializables para el navegador. `{{campo}}` se interpola con
+ * ticket+perfil (determinista). Los `human_captcha` se conservan como MARCA (no se ejecutan).
+ */
+export function compileSteps(recipe, values) {
+  const ctx = { ...values, profile: values.profile || {} };
+  const interp = (spec) => String(spec ?? "").replace(/\{\{([^}]+)\}\}/g, (_, path) => {
+    let cur = ctx; for (const p of path.trim().split(".")) { cur = cur?.[p]; if (cur == null) return ""; }
+    return String(cur);
+  });
+  return recipe.steps.map(s => {
+    if (isCaptchaStep(s)) return { op: "human_captcha", untilText: s.until?.text || s.text || null, hint: s.reason || "CAPTCHA" };
+    if (s.op === "fill") return { op: "fill", selector: s.selector, value: interp(s.value), verify: s.verify || "exact" };
+    if (s.op === "click") return { op: "click", selector: s.selector, untilText: s.until?.text || null };
+    if (s.op === "clickText") return { op: "clickText", text: s.text };
+    if (s.op === "selectOption") return { op: "selectOption", selector: s.selector, label: interp(s.label) };
+    if (s.op === "final") return { op: "final", selector: s.selector || "", text: s.text || "" };
+    if (s.op === "compareStored") return { op: "compareStored", fields: (s.fields || []).map(f => ({ selector: f.selector, value: interp(f.value), label: f.label, join: f.join || null })) };
+    if (s.op === "chooseOption") return { op: "chooseOption", open: s.open, options: s.options, label: interp(s.label) };
+    if (s.op === "expectChecked") return { op: "expectChecked", selector: s.selector, label: s.label };
+    if (s.op === "dismiss") return { op: "dismiss", selector: s.selector };
+    if (s.op === "goto") return { op: "goto", url: s.url };
+    if (s.op === "result") return { op: "result", timeoutMs: s.timeoutMs || 6000 };
+    if (s.op === "checkSignals") return { op: "checkSignals" };
+    return { op: s.op };
+  });
+}
+
+/**
+ * Ejecuta la receta en la sesión `session` desde el índice `startIndex`.
+ * Devuelve el outcome; si topa un paso `human_captcha`, devuelve
+ *   { status:"needs_captcha", stepIndex, hint }
+ * SIN haber dado el clic final y SIN cerrar la sesión (la reanudación sigue en ESA pestaña).
+ */
+export async function runPhaseInSession({ session, recipe, values, mode, startIndex = 0 }) {
+  const steps = compileSteps(recipe, values);
+  const signals = (recipe.signals || []).map(s => ({ kind: s.kind, match: s.match }));
+  const out = { status: "failed", finalAttempted: false, step: null, message: "", signals: [], readBack: {}, mismatches: [], log: [], steps: steps.length };
+  const note = (step, status, detail) => out.log.push({ step, status, detail });
+  const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const readText = async () => (await session.evaluate(`document.body?document.body.innerText:""`) || "").replace(/\s+/g, " ");
+  const matchSig = (text) => { const n = norm(text); for (const s of signals) if (n.includes(norm(s.match))) return s; return null; };
+
+  try {
+    for (let i = startIndex; i < steps.length; i++) {
+      const s = steps[i];
+      out.step = s.op; out.stepIndex = i;
+
+      if (s.op === "goto") { if (s.url) { await session.navigate(s.url); await sleep(1500); note("goto", "ok", s.url); } continue; }
+
+      if (s.op === "human_captcha") {
+        // PAUSA HUMANA: no se intenta resolver; se entrega la MISMA pestaña en vivo.
+        note("human_captcha", "stop", "CAPTCHA requiere a la persona en la sesión en vivo.");
+        out.status = "needs_captcha"; out.message = "CAPTCHA: la persona lo resuelve en la sesión en vivo.";
+        out.stepIndex = i; out.pendingCaptcha = { index: i, hint: s.hint, untilText: s.untilText, url: session._lastUrl || "" };
+        return out;
+      }
+
+      if (s.op === "dismiss") { await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(e) e.click(); return !!e;})()`).catch(() => {}); await sleep(600); note("dismiss", "ok", "aviso manejado"); continue; }
+
+      if (s.op === "fill") {
+        const tag = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return null; return e.tagName+":"+(e.type||"");})()`).catch(() => null);
+        if (!tag) { out.mismatches.push({ selector: s.selector, intended: s.value, kept: null, missing: true }); note("fill", "rejected", "no existe " + s.selector); out.status = "failed"; out.message = "No existe el campo " + s.selector; return out; }
+        // TECLAS REALES (Input.insertText): los frameworks modernos ignoran e.value=+eventos sintéticos.
+        const kept = await session.typeValue(s.selector, s.value).catch(() => null);
+        out.readBack[s.selector] = kept;
+        const same = kept != null && String(kept).trim() === String(s.value).trim();
+        if (!same) { out.mismatches.push({ selector: s.selector, intended: s.value, kept }); note("fill", "rejected", s.selector + " conservó '" + kept + "' (esperado '" + s.value + "')"); }
+        else note("fill", "ok", s.selector + " OK");
+        continue;
+      }
+
+      if (s.op === "click") {
+        const ok = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return false; e.click(); return true;})()`).catch(() => false);
+        if (!ok) { note("click", "rejected", "no existe " + s.selector); out.status = "failed"; out.message = "No existe " + s.selector; return out; }
+        await sleep(2000); note("click", "ok", s.selector); continue;
+      }
+
+      if (s.op === "clickText") {
+        const clicked = await session.evaluate(`(()=>{ const sel="a,button,input[type=submit],input[type=button],[role=button],[class*=clickable],[onclick]"; const els=[...document.querySelectorAll(sel)].filter(e=>e.offsetParent&&(e.innerText||e.value||"").trim().toLowerCase().includes(${JSON.stringify(String(s.text).toLowerCase())})); els.sort((a,b)=>(a.innerText||"").length-(b.innerText||"").length); const e=els[0]; if(!e) return false; e.click(); return true; })()`).catch(() => false);
+        if (!clicked) { note("clickText", "rejected", "no se encontró '" + s.text + "'"); out.status = "failed"; out.message = "No se encontró el control '" + s.text + "'"; return out; }
+        await sleep(2000); note("clickText", "ok", s.text); continue;
+      }
+
+      if (s.op === "selectOption") {
+        // Elige por texto con el matcher del explorer-kit. Cubre <select> nativo (fija value+change
+        // directamente) y combos/overlays custom (click). Espera a que las opciones del overlay existan.
+        const pickFn = SELECT_OPTION_EVAL.toString();
+        const picked = await session.evaluate(`(async()=>{
+          const pickFn = ${pickFn};
+          for (let attempt=0; attempt<3; attempt++) {
+            const el = document.querySelector(${JSON.stringify(s.selector)});
+            // Solo abrir con click si NO es un <select> nativo (clickear un <select> abre el dropdown nativo).
+            if (el && el.tagName !== "SELECT") { try { el.click(); } catch {} await new Promise(r=>setTimeout(r, attempt===0?1100:1500)); }
+            if (pickFn(${JSON.stringify(s.selector)}, ${JSON.stringify(s.label)})) { await new Promise(r=>setTimeout(r,600)); return true; }
+            if (!el) await new Promise(r=>setTimeout(r, 600));
+          }
+          return false;
+        })()`).catch(() => false);
+        if (!picked) { note("selectOption", "rejected", "no se ofreció '" + s.label + "'"); out.status = "rejected"; out.message = "El combo no ofrece '" + s.label + "'"; return out; }
+        note("selectOption", "ok", s.label); continue;
+      }
+
+      if (s.op === "chooseOption") {
+        await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.open)}); if(e) e.click(); return !!e;})()`).catch(() => {});
+        await sleep(600);
+        const clicked = await session.evaluate(`(()=>{const opts=[...document.querySelectorAll("mat-option, option, li[role=option], [role=option]")]; const o=opts.find(x=>(x.innerText||x.textContent||"").toLowerCase().includes(${JSON.stringify(String(s.label).toLowerCase())})); if(!o) return false; o.click(); return true;})()`).catch(() => false);
+        if (!clicked) { note("chooseOption", "rejected", "no se ofreció " + s.label); out.status = "rejected"; out.message = "El portal no ofrece la opción " + s.label; return out; }
+        await sleep(500); note("chooseOption", "ok", s.label); continue;
+      }
+
+      if (s.op === "compareStored") {
+        for (const f of s.fields) {
+          const raw = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(f.selector)}); return e?(e.value||e.innerText||""):"";})()`).catch(() => "");
+          if (norm(raw) !== norm(f.value)) { out.mismatches.push({ selector: f.selector, intended: f.value, kept: raw, label: f.label }); note("compareStored", "rejected", f.label + ": portal '" + raw + "' vs perfil '" + f.value + "'"); out.status = "rejected"; out.message = "Los datos guardados en el portal no coinciden (" + f.label + "). No se envió nada."; return out; }
+        }
+        note("compareStored", "ok", "datos guardados coinciden"); continue;
+      }
+
+      if (s.op === "expectChecked") {
+        const checked = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); return e?!!e.checked:null;})()`).catch(() => null);
+        note("expectChecked", checked ? "ok" : "rejected", s.label + "=" + checked);
+        if (!checked) { out.status = "failed"; out.message = "La casilla " + s.label + " no está marcada."; return out; }
+        continue;
+      }
+
+      if (s.op === "checkSignals") {
+        const text = await readText(); const sig = matchSig(text);
+        if (sig && sig.kind !== "success" && sig.kind !== "pending") { note("checkSignals", "stop", sig.kind + ":" + sig.match); out.status = sig.kind === "needs_registration" ? "needs_registration" : (sig.kind === "rejected" || sig.kind === "captcha_wrong") ? "rejected" : "failed"; out.message = "Señal del portal: " + sig.match; return out; }
+        note("checkSignals", "ok", "sin avisos"); continue;
+      }
+
+      if (s.op === "final") {
+        if (mode === "rehearse") { note("final", "ok", "Ensayo completo: falta solo el clic final, que NO se dio."); out.status = "ready"; out.message = "Ensayo completo: todo verificado; falta el clic final."; return out; }
+        out.finalAttempted = true;
+        if (s.selector) {
+          const ok = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return false; e.click(); return true;})()`).catch(() => false);
+          if (!ok) { out.status = "failed"; out.message = "No existe el botón final " + s.selector; return out; }
+        } else {
+          const clicked = await session.evaluate(`(()=>{ const sel="a,button,input[type=submit],input[type=button],[role=button],[class*=clickable],[onclick]"; const els=[...document.querySelectorAll(sel)].filter(e=>e.offsetParent&&(e.innerText||e.value||"").trim().toLowerCase().includes(${JSON.stringify(String(s.text).toLowerCase())})); els.sort((a,b)=>(a.innerText||"").length-(b.innerText||"").length); const e=els[0]; if(!e) return false; e.click(); return true; })()`).catch(() => false);
+          if (!clicked) { out.status = "failed"; out.message = "No se encontró el botón final '" + s.text + "'"; return out; }
+        }
+        await sleep(3500); note("final", "ok", s.selector || s.text); continue;
+      }
+
+      if (s.op === "result") {
+        await sleep(s.timeoutMs || 6000);
+        out.url = session._lastUrl;
+        const text = await readText(); out.readBackText = text; const sig = matchSig(text);
+        if (!sig) { out.status = "uncertain"; out.message = "No se vio confirmación del portal. El envío pudo ocurrir: NO se reintenta."; return out; }
+        out.signals.push(sig);
+        if (sig.kind === "success") { out.status = "submitted"; out.message = "Portal confirmó: " + sig.match; return out; }
+        if (sig.kind === "pending") { out.status = "pending"; out.message = sig.match; return out; }
+        if (sig.kind === "already_invoiced") { out.status = "already_invoiced"; out.message = sig.match; return out; }
+        out.status = "rejected_after_submit"; out.message = sig.match; return out;
+      }
+    }
+    out.status = "ready"; out.message = "Recorrido terminado sin confirmación del portal."; out.url = session._lastUrl; return out;
+  } catch (e) {
+    out.status = out.finalAttempted ? "uncertain" : "failed"; out.message = String(e && e.message || e).slice(0, 300); return out;
+  }
+}
+
+/**
+ * API de una sola toma con sesión persistente: usa (o crea) la sesión, corre la fase, y la deja
+ * viva si devolvió `needs_captcha` (además de exponer liveUrl()).
+ * Devuelve { outcome, session } — el llamador cierra la sesión si no va a reanudar.
+ */
+export async function runRecipeReal({ recipe, values, mode, token, baseUrl, session, startIndex = 0, sessionTimeoutMs, ticket }) {
+  // Pre-flight: ticket fuera de la ventana facturable → se RECHAZA ANTES de abrir el navegador.
+  const deadline = checkDeadline(recipe, ticket);
+  if (!deadline.allowed) {
+    return { outcome: { status: "deadline_refused", message: deadline.reason, finalAttempted: false, step: null, signals: [], readBack: {}, mismatches: [], log: [] }, session: null };
+  }
+  const s = session || new BrowserlessSession({ token, baseUrl, timeoutMs: sessionTimeoutMs });
+  if (!s.id) await s.start();
+  await s.attach();
+  const outcome = await runPhaseInSession({ session: s, recipe, values, mode, startIndex });
+  if (outcome.status === "needs_captcha") {
+    try { const live = await s.liveURL(); outcome.liveUrl = live.liveUrl; outcome.expiresAt = live.expiresAt; }
+    catch (e) { outcome.message += ` (no se pudo abrir la sesión en vivo: ${e.message})`; }
+  }
+  return { outcome, session: s };
+}

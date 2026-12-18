@@ -1,0 +1,13 @@
+{
+  "name": "form-modal (elegir sucursal antes del formulario)",
+  "url": "https://facturacion.example.invalid/sucursal",
+  "text": "Elige tu sucursal\nVeracruz Malecón (Restaurante)\nXalapa Centro",
+  "inputs": 0,
+  "links": [],
+  "buttons": [],
+  "clickables": [{ "text": "Veracruz Malecón (Restaurante)" }, { "text": "Xalapa Centro" }],
+  "frames": [],
+  "fieldHints": [],
+  "screenshotBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "screenshotMime": "image/png"
+}

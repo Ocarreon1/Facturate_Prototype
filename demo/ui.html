@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Factúrate — motor que aprende sitios</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#121821; --panel2:#0f151d; --line:#22303f; --ink:#e7eef6; --muted:#93a3b5;
+    --accent:#37d0a2; --accent2:#5aa9ff; --warn:#ffb454; --bad:#ff6b6b; --good:#4ade80; --chip:#1b2634;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.5 ui-sans-serif,system-ui,Segoe UI,Roboto,Helvetica,Arial; background:radial-gradient(1200px 600px at 20% -10%,#12202c,#0b0f14 60%);color:var(--ink)}
+  header{padding:22px 26px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
+  header h1{font-size:19px;margin:0;letter-spacing:.2px}
+  header .sub{color:var(--muted);font-size:13px}
+  .tag{background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--muted)}
+  .wrap{max-width:1180px;margin:0 auto;padding:22px 26px 60px}
+  .grid{display:grid;grid-template-columns:360px 1fr;gap:20px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:18px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:0 0 12px}
+  .scenario{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px;cursor:pointer;transition:.15s}
+  .scenario:hover{border-color:var(--accent2)}
+  .scenario.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+  .scenario b{font-size:14px}
+  .scenario span{color:var(--muted);font-size:12.5px}
+  button{font:inherit;border:0;border-radius:10px;padding:11px 16px;cursor:pointer;font-weight:600;transition:.15s}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .primary{background:var(--accent);color:#06251c}
+  .ghost{background:var(--chip);color:var(--ink);border:1px solid var(--line)}
+  .accent2{background:var(--accent2);color:#06203a}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .muted{color:var(--muted)}
+  .pipe{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  .stage{flex:1;min-width:90px;border:1px solid var(--line);border-radius:9px;padding:9px 10px;font-size:12px;color:var(--muted);text-align:center;background:var(--panel2)}
+  .stage.on{border-color:var(--accent);color:var(--ink);background:rgba(55,208,162,.08)}
+  .stage .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--line);margin-right:6px;vertical-align:middle}
+  .stage.on .dot{background:var(--accent)}
+  .pathbadge{font-weight:700}
+  .A{color:var(--accent)} .B{color:var(--accent2)}
+  .log{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:330px;overflow:auto;background:#0a0f15;border:1px solid var(--line);border-radius:10px;padding:12px}
+  .log .l{display:flex;gap:8px;border-bottom:1px dashed #16202b;padding:3px 0}
+  .log .k{color:var(--muted);min-width:74px}
+  .ok{color:var(--good)} .warn{color:var(--warn)} .bad{color:var(--bad)} .info{color:var(--accent2)} .stop{color:var(--warn)}
+  .evidence{display:flex;gap:18px;margin:10px 0 4px}
+  .ev{flex:1}
+  .ev .lbl{font-size:12px;color:var(--muted)}
+  .ev .val{font-size:22px;font-weight:700}
+  .bar{height:8px;border-radius:999px;background:#0a0f15;border:1px solid var(--line);overflow:hidden;margin-top:6px}
+  .bar>i{display:block;height:100%;background:var(--accent)}
+  .recipe{border:1px solid var(--line);border-radius:10px;padding:11px 12px;margin-bottom:9px;background:var(--panel2)}
+  .recipe .top{display:flex;justify-content:space-between;gap:8px;align-items:center}
+  .pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line)}
+  .pill.trusted{color:var(--good);border-color:var(--good)} .pill.draft{color:var(--warn);border-color:var(--warn)}
+  .pill.A{color:var(--accent);border-color:var(--accent)} .pill.B{color:var(--accent2);border-color:var(--accent2)}
+  .note{font-size:12.5px;color:var(--muted);margin-top:6px}
+  .banner{border:1px solid var(--warn);background:rgba(255,180,84,.08);border-radius:10px;padding:11px 13px;margin-bottom:12px;font-size:13px}
+  .hidden{display:none}
+  footer{color:var(--muted);font-size:12px;text-align:center;padding:20px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Factúrate — motor que aprende sitios</h1>
+  <span class="sub">Leer → Resolver → Ejecutar (sin IA) o Explorar (IA) → Evidencia → Promoción → Envío</span>
+  <span class="tag" id="modeTag">modo …</span>
+</header>
+
+<div class="wrap">
+  <div class="grid">
+    <!-- LEFT: scenario + actions -->
+    <div>
+      <div class="card">
+        <h2>1 · Elige un ticket</h2>
+        <div id="scenarios"></div>
+        <div class="note" id="scenNote"></div>
+      </div>
+
+      <div class="card">
+        <h2>2 · Acciones</h2>
+        <div class="row" style="flex-direction:column;align-items:stretch">
+          <button class="primary" id="btnStart">Leer ticket y arrancar</button>
+          <button class="ghost hidden" id="btnGate">Persona resolvió la puerta (continuar)</button>
+          <button class="accent2 hidden" id="btnApprove">Aprobar receta</button>
+          <button class="primary hidden" id="btnSubmit">Enviar solicitud (1 clic)</button>
+        </div>
+        <div class="note" id="actionNote"></div>
+      </div>
+
+      <div class="card">
+        <h2>Perfil fiscal (contexto)</h2>
+        <div class="note" id="profileBox"></div>
+      </div>
+    </div>
+
+    <!-- RIGHT: pipeline + logs + store -->
+    <div>
+      <div class="card">
+        <h2>Estado del trabajo</h2>
+        <div class="pipe" id="pipe"></div>
+        <div class="row" style="justify-content:space-between">
+          <div class="muted" id="jobMeta">Sin trabajo en curso.</div>
+          <div class="pathbadge" id="pathBadge"></div>
+        </div>
+        <div id="gateBanner" class="banner hidden"></div>
+
+        <div class="evidence" id="evidence"></div>
+
+        <div class="log" id="log"><div class="l muted">Aquí verás cada paso del motor en vivo.</div></div>
+      </div>
+
+      <div class="card">
+        <h2>Repositorio de recetas (los “sitios que aprendió”)</h2>
+        <div id="store"></div>
+        <div class="note">Promoción de producción: 3 ensayos limpios + 3 aprobaciones · Fase de prueba: 1 + 1. Cualquier fallo degrada a borrador.</div>
+      </div>
+    </div>
+  </div>
+</div>
+<footer>Factúrate · demostración del motor. Datos sintéticos. El motor es real; el portal y la IA están simulados detrás del mismo contrato que en producción (Browserless + OpenAI/Anthropic). · <a href="/live" style="color:#5aa9ff">Laboratorio en vivo (foto real) →</a></footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let STATE = null, SELECTED = "conocido", CURRENT = null;
+
+const STAGES = [
+  ["lectura","Leer (IA)"],["resolucion","Resolver"],["ensayo","Ensayo"],
+  ["puerta","Puerta"],["aprobacion","Aprobación"],["envio","Envío"]
+];
+
+async function api(path, body){
+  const r = await fetch(path, { method: body ? "POST":"GET", headers: {"content-type":"application/json"}, body: body?JSON.stringify(body):undefined });
+  return r.json();
+}
+
+function stageIndex(job){
+  if(!job) return -1;
+  const s = job.state;
+  if(s==="necesita_datos"||s==="recibido") return 0;
+  if(s==="requiere_persona"||s==="requiere_registro") return 3;
+  if(s==="listo_para_aprobar") return 4;
+  if(s==="promovida") return 5;
+  if(s==="enviada"||s==="incierta"||s==="detenida") return 5;
+  return job.steps && job.steps.length ? 2 : 1;
+}
+
+function render(){
+  const { scenarios, profile, mode, threshold, store } = STATE;
+  $("modeTag").textContent = `modo ${mode} · umbral ${STORE_THR(store)}`;
+  $("profileBox").innerHTML = `<b>${profile.legalName}</b><br>RFC ${profile.rfc} · CP ${profile.postalCode} · Régimen ${profile.taxRegime}`;
+
+  // scenarios
+  const scEl = $("scenarios"); if(!scEl.dataset.done){
+    scEl.innerHTML = Object.entries(scenarios).map(([k,v])=>`<div class="scenario ${k===SELECTED?'sel':''}" data-k="${k}"><b>${v.label}</b><span>${v.note}</span></div>`).join("");
+    scEl.querySelectorAll(".scenario").forEach(el=>el.onclick=()=>{SELECTED=el.dataset.k; scEl.querySelectorAll('.scenario').forEach(x=>x.classList.toggle('sel',x.dataset.k===SELECTED)); $("scenNote").textContent=scenarios[SELECTED].note;});
+    scEl.dataset.done = "1";
+  }
+  $("scenNote").textContent = scenarios[SELECTED].note;
+
+  // pipeline
+  const idx = stageIndex(CURRENT);
+  $("pipe").innerHTML = STAGES.map(([k,lbl],i)=>`<div class="stage ${i<=idx && idx>=0?'on':''}"><span class="dot"></span>${lbl}</div>`).join("");
+
+  // meta + path
+  if(CURRENT){
+    $("jobMeta").innerHTML = `trabajo <code>${CURRENT.id}</code> · estado <b>${CURRENT.state}</b>`;
+    $("pathBadge").innerHTML = CURRENT.path ? `Ruta <span class="${CURRENT.path}">${CURRENT.path === 'A' ? 'A · sin IA' : 'B · IA/ensayo'}</span>` : "";
+  } else { $("jobMeta").textContent="Sin trabajo en curso."; $("pathBadge").innerHTML=""; }
+
+  // gate banner
+  const gb=$("gateBanner");
+  if(CURRENT && CURRENT.gate){ gb.classList.remove("hidden"); gb.innerHTML=`<b>Puerta: ${CURRENT.gate.reason||CURRENT.state}</b> — la persona la resuelve en la misma sesión (enlace en vivo). No se envió nada. <br><span class="muted">${CURRENT.gate.liveUrl||''}</span>`; }
+  else gb.classList.add("hidden");
+
+  // evidence
+  const p = CURRENT?.promotion;
+  if(p){
+    const thr = p.threshold;
+    $("evidence").innerHTML = `
+      <div class="ev"><div class="lbl">Ensayos limpios</div><div class="val">${p.cleanRehearsals}<span class="muted" style="font-size:14px">/${thr.cleanRehearsals}</span></div><div class="bar"><i style="width:${Math.min(100,100*p.cleanRehearsals/thr.cleanRehearsals)}%"></i></div></div>
+      <div class="ev"><div class="lbl">Aprobaciones</div><div class="val">${p.approvals}<span class="muted" style="font-size:14px">/${thr.approvals}</span></div><div class="bar"><i style="width:${Math.min(100,100*p.approvals/thr.approvals)}%"></i></div></div>
+      <div class="ev"><div class="lbl">Desajustes</div><div class="val ${p.mismatches?'bad':'ok'}">${p.mismatches}</div></div>`;
+  } else $("evidence").innerHTML = "";
+
+  // log
+  if(CURRENT && CURRENT.steps && CURRENT.steps.length){
+    $("log").innerHTML = CURRENT.steps.map(s=>{
+      const cls = ({ok:'ok',info:'info',stop:'stop',rejected:'bad',error:'bad'})[s.status]||'info';
+      return `<div class="l"><span class="k">${s.step}</span><span class="${cls}">${escapeHtml(s.detail||s.status)}</span></div>`;
+    }).join("");
+    $("log").scrollTop = $("log").scrollHeight;
+  } else if(CURRENT && CURRENT.events){
+    $("log").innerHTML = CURRENT.events.map(e=>`<div class="l"><span class="k">${e.stage}</span><span class="info">${escapeHtml(e.message)}</span></div>`).join("");
+  }
+
+  // store
+  $("store").innerHTML = store.map(r=>{
+    const pctl = r.promotion;
+    return `<div class="recipe">
+      <div class="top"><b>${r.id}</b> <span class="pill ${r.status==='trusted'?'trusted':'draft'}">${r.status}</span></div>
+      <div class="note">${r.name} · v${r.version} · ${r.steps} pasos · ensayos ${r.evidence.cleanRehearsals} · aprob ${(r.evidence.approvals||[]).length} · éxito ${r.evidence.successCount||0}</div>
+      <div class="note"><span class="pill ${pctl.eligible?'A':'B'}">${pctl.eligible? 'promovible':'no promovible'}</span> <span class="muted">puertas: ${Object.keys(r.gates||{}).join(', ')||'—'}</span></div>
+    </div>`;
+  }).join("");
+
+  // buttons
+  const s = CURRENT?.state;
+  $("btnStart").disabled = false;
+  $("btnGate").classList.toggle("hidden", !(s==="requiere_persona"||s==="requiere_registro"));
+  $("btnApprove").classList.toggle("hidden", s!=="listo_para_aprobar");
+  $("btnSubmit").classList.toggle("hidden", s!=="promovida");
+  let note = "";
+  if(!CURRENT) note = "Elige un ticket y pulsa “Leer ticket y arrancar”.";
+  else if(s==="requiere_persona") note="El motor se detuvo en una puerta. Simula que la persona la resolvió.";
+  else if(s==="listo_para_aprobar") note="Ensayo limpio hecho. Falta tu aprobación para promover la receta.";
+  else if(s==="promovida") note="Receta promovida. Ahora el envío real es de un solo clic.";
+  else if(s==="enviada") note="Enviada. El portal confirmó con su propio texto.";
+  else if(s==="incierta") note="Resultado incierto: no se reintenta. La receta volvió a borrador.";
+  $("actionNote").textContent = note;
+}
+
+function STORE_THR(store){ const r = store[0]?.promotion?.threshold; return r? `${r.cleanRehearsals}+${r.approvals}` : ""; }
+function escapeHtml(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot'}[c])); }
+
+async function refresh(){ const d = await api("/api/state"); if(d.store) STATE = d; }
+
+async function withJob(res){
+  if(res.error){ alert(res.error); return; }
+  CURRENT = res.job; if(res.store) STATE.store = res.store; render();
+  // trae el log completo del ensayo
+  const full = await api("/api/job?id="+CURRENT.id); if(full.job){ CURRENT = full.job; render(); }
+}
+
+$("btnStart").onclick = async ()=>{ $("btnStart").disabled=true; const res = await api("/api/start",{scenario:SELECTED}); await withJob(res); $("btnStart").disabled=false; };
+$("btnGate").onclick = async ()=>{ await withJob(await api("/api/gate",{jobId:CURRENT.id})); };
+$("btnApprove").onclick = async ()=>{ await withJob(await api("/api/approve",{jobId:CURRENT.id})); };
+$("btnSubmit").onclick = async ()=>{ await withJob(await api("/api/submit",{jobId:CURRENT.id})); };
+
+await refresh(); render();
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "form-dropdown (formulario genérico con select/combo)",
+  "url": "https://facturacion.example.invalid/fiscal",
+  "text": "Datos fiscales\nRFC\nRazón social\nUso de CFDI\nFacturar",
+  "inputs": 3,
+  "links": [],
+  "buttons": [{ "i": 0, "text": "Facturar" }],
+  "clickables": [],
+  "frames": [],
+  "fieldHints": [
+    { "tag": "input", "id": "rfc", "name": "rfc", "cls": "", "type": "text", "ph": "RFC", "aria": "", "containerId": "", "hint": "#rfc" },
+    { "tag": "input", "id": "legalName", "name": "legalName", "cls": "", "type": "text", "ph": "Razón social", "aria": "", "containerId": "", "hint": "#legalName" },
+    { "tag": "select", "id": "usoCfdi", "name": "usoCfdi", "cls": "", "type": "select-one", "ph": "", "aria": "", "containerId": "", "hint": "#usoCfdi" }
+  ],
+  "screenshotBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "screenshotMime": "image/png"
+}

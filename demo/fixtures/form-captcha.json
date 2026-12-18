@@ -1,0 +1,16 @@
+{
+  "name": "form-captcha (formulario genérico con CAPTCHA)",
+  "url": "https://facturacion.example.invalid/consulta",
+  "text": "Consulta de ticket\nFolio\nEscriba el código de la imagen\nBUSCAR",
+  "inputs": 2,
+  "links": [],
+  "buttons": [{ "i": 0, "text": "BUSCAR" }],
+  "clickables": [],
+  "frames": [],
+  "fieldHints": [
+    { "tag": "input", "id": "folio", "name": "folio", "cls": "", "type": "text", "ph": "Folio", "aria": "", "containerId": "", "hint": "#folio" },
+    { "tag": "input", "id": "codigo", "name": "codigo", "cls": "", "type": "text", "ph": "Escriba el código", "aria": "CAPTCHA", "containerId": "", "hint": "#codigo" }
+  ],
+  "screenshotBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "screenshotMime": "image/png"
+}

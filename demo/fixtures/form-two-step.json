@@ -1,0 +1,15 @@
+{
+  "name": "form-two-step (consulta de ticket → datos fiscales)",
+  "url": "https://facturacion.example.invalid/consulta",
+  "text": "Consulta tu ticket\nReferencia\nBUSCAR TICKET",
+  "inputs": 1,
+  "links": [],
+  "buttons": [{ "i": 0, "text": "BUSCAR TICKET" }],
+  "clickables": [],
+  "frames": [],
+  "fieldHints": [
+    { "tag": "input", "id": "referencia", "name": "referencia", "cls": "", "type": "text", "ph": "Referencia", "aria": "", "containerId": "", "hint": "#referencia" }
+  ],
+  "screenshotBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "screenshotMime": "image/png"
+}

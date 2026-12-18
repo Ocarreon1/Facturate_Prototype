@@ -1,0 +1,5 @@
+# Despliegue del LECTOR (solo lectura de ticket) como sitio estático + una función serverless.
+# El pipeline completo (demo/) corre en un host Node aparte — ver DEPLOY.md.
+[build]
+  publish = "trials"
+  functions = "netlify/functions"

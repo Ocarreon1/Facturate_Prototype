@@ -1,0 +1,16 @@
+node_modules/
+.env
+*.key.txt
+browserless.txt
+.dev.vars
+.recipes.json
+tickets/
+runs/
+evidence/trials/
+output/
+tmp/
+*.log
+*.out
+*.err
+_*.mjs
+_*.out
