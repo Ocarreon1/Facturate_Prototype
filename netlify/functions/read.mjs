@@ -87,10 +87,10 @@ export default async function handler(event) {
   try { payload = JSON.parse(event.body || "{}"); }
   catch { return json({ error: "JSON inválido" }, 400); }
 
-  const { imageBase64, mime } = payload || {};
+  const { imageBase64, mime, apiKey } = payload || {};
   if (!imageBase64 || typeof imageBase64 !== "string") return json({ error: "falta imageBase64" }, 400);
 
-  const key = process.env.ANTHROPIC_API_KEY;
+  const key = (typeof apiKey === "string" && apiKey.trim() ? apiKey.trim() : "") || process.env.ANTHROPIC_API_KEY;
   if (!key) return json({ error: "ANTHROPIC_API_KEY no configurada en el host" }, 503);
   const model = process.env.ANTHROPIC_READ_MODEL || "claude-haiku-5-5";
   const mediaType = mime === "application/pdf" ? "application/pdf" : (mime || "image/jpeg");

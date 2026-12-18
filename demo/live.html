@@ -24,6 +24,9 @@
   .card h2{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted-fg);margin:0 0 12px}
   button{font:inherit;border:0;border-radius:10px;padding:11px 16px;cursor:pointer;font-weight:600;transition:.15s}
   button:disabled{opacity:.45;cursor:not-allowed}
+  input{font:inherit;width:100%;background:var(--muted);color:var(--foreground);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+  input::placeholder{color:var(--muted-fg)}
+  details{font-size:13px;color:var(--foreground)}
   .primary{background:var(--primary);color:#fff}
   .ghost{background:var(--secondary);color:var(--foreground);border:1px solid var(--border)}
   .accent2{background:#0b1f3a;color:#fff}
@@ -72,6 +75,25 @@
     <!-- LEFT -->
     <div>
       <div class="card">
+        <h2>Tu configuración (se queda en tu navegador)</h2>
+        <div class="muted" style="font-size:12.5px;margin-bottom:10px">Trae tus propias claves (BYOK) para que cada quien pague su consumo, y tus datos fiscales para que la factura salga a tu nombre. No se guardan en el servidor ni en los logs.</div>
+        <input id="cfgAnthropic" type="password" autocomplete="off" placeholder="Anthropic API key (sk-ant-…)" style="margin-bottom:8px" />
+        <input id="cfgBrowserless" type="password" autocomplete="off" placeholder="Browserless token" style="margin-bottom:8px" />
+        <details>
+          <summary style="cursor:pointer">Datos fiscales (RFC, nombre, CP, régimen, uso, correo)</summary>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+            <input id="pfRfc" placeholder="RFC (p.ej. XAXX010101000)" />
+            <input id="pfNombre" placeholder="Razón social / nombre" />
+            <input id="pfCp" placeholder="Código postal" />
+            <input id="pfRegimen" placeholder="Régimen fiscal (clave, p.ej. 626)" />
+            <input id="pfUso" placeholder="Uso de CFDI (p.ej. Gastos en general)" />
+            <input id="pfEmail" placeholder="Correo" />
+          </div>
+        </details>
+        <div class="muted" id="cfgNote" style="font-size:12px;margin-top:8px"></div>
+      </div>
+
+      <div class="card">
         <h2>1 · Sube la foto del ticket</h2>
         <label class="drop" id="drop" for="file">
           <b>Haz clic o arrastra</b> una foto/PDF del ticket<br>(JPG / PNG / PDF)
@@ -98,7 +120,7 @@
       </div>
 
       <div class="card">
-        <h2>Perfil fiscal (de scripts/profile.example.json)</h2>
+        <h2>Perfil fiscal (tuyo, si lo configuraste arriba; si no, el del servidor)</h2>
         <div class="muted" id="profileBox" style="font-size:12.5px"></div>
       </div>
     </div>
@@ -150,6 +172,44 @@ const $=(id)=>document.getElementById(id);
 const STAGES=[["lectura","Leer (IA)"],["descubrimiento","Descubrir"],["confirmacion","Confirmar"],["ensayo","Ensayo"],["envio","Envío"]];
 let STATE=null, CURRENT=null, FILE=null;
 
+// ── Configuración local (BYOK + datos fiscales) — vive solo en tu navegador ──
+const CFG_KEY="facturate.cfg.v1";
+const CFG={anthropic:"",browserless:"",rfc:"",nombre:"",cp:"",regimen:"",uso:"",email:""};
+const CFG_INPUTS={cfgAnthropic:"anthropic",cfgBrowserless:"browserless",pfRfc:"rfc",pfNombre:"nombre",pfCp:"cp",pfRegimen:"regimen",pfUso:"uso",pfEmail:"email"};
+function loadCfg(){
+  try{const s=localStorage.getItem(CFG_KEY);if(s)Object.assign(CFG,JSON.parse(s));}catch{}
+  for(const[id,k]of Object.entries(CFG_INPUTS)){const el=$(id);if(el)el.value=CFG[k]||"";}
+  renderCfg();
+}
+function saveCfg(){
+  try{localStorage.setItem(CFG_KEY,JSON.stringify(CFG));}catch{}
+  renderCfg();
+}
+function renderCfg(){
+  const ok=Boolean(CFG.anthropic.trim()&&CFG.browserless.trim());
+  $("cfgNote").innerHTML=ok
+    ?"✓ Tus claves están listas. Cada llamada (IA + navegador) se cobra a TU cuenta."
+    :"⚠ Escribe tu Anthropic key y tu token de Browserless (o déjalos vacíos para usar las claves del servidor, si las hay).";
+}
+function profileFromCfg(){
+  return{
+    rfc:CFG.rfc.trim()||undefined,
+    legalName:CFG.nombre.trim()||undefined,
+    postalCode:CFG.cp.trim()||undefined,
+    taxRegime:CFG.regimen.trim()||undefined,
+    cfdiUse:CFG.uso.trim()||undefined,
+    email:CFG.email.trim()||undefined,
+  };
+}
+function keysFromCfg(){
+  return{anthropic:CFG.anthropic.trim()||undefined,browserless:CFG.browserless.trim()||undefined};
+}
+for(const id of Object.keys(CFG_INPUTS)){
+  const el=$(id);if(!el)continue;
+  el.oninput=()=>{CFG[CFG_INPUTS[id]]=el.value;saveCfg();};
+}
+loadCfg();
+
 const api=async(path,body)=>{ const r=await fetch(path,{method:body?"POST":"GET",headers:{"content-type":"application/json"},body:body?JSON.stringify(body):undefined}); return r.json(); };
 function showNetError(){
   const el=$("actionNote");
@@ -174,8 +234,11 @@ function render(){
   if(STATE){
     $("modeTag").textContent="modo "+(STATE.mode||"prueba");
     const r=STATE.realMode||{};
-    $("realTag").textContent = r.ready ? "IA+Browserless listos ("+r.readModel+"/"+r.exploreModel+")" : "faltan claves (IA "+(r.hasAnthropic?"✔":"✘")+" / Browserless "+(r.hasBrowserless?"✔":"✘")+")";
-    $("profileBox").innerHTML="<b>"+esc(STATE.profile.legalName)+"</b><br>RFC "+esc(STATE.profile.rfc)+" · CP "+esc(STATE.profile.postalCode)+" · Régimen "+esc(STATE.profile.taxRegime||"");
+    const k=keysFromCfg();
+    $("realTag").textContent=(k.anthropic&&k.browserless)?"BYOK: tus claves listas":(r.ready?"claves del servidor listas ("+r.readModel+"/"+r.exploreModel+")":"trae tus claves (arriba) o configúralas en el servidor");
+    const p=profileFromCfg();
+    const shown=(p.rfc||p.legalName)?p:(STATE.profile||{});
+    $("profileBox").innerHTML="<b>"+esc(shown.legalName||"—")+"</b><br>RFC "+esc(shown.rfc||"—")+" · CP "+esc(shown.postalCode||"—")+" · Régimen "+esc(shown.taxRegime||"—");
   }
   const idx=stageIdx(CURRENT);
   $("pipe").innerHTML=STAGES.map(([k,l],i)=>`<div class="stage ${i<=idx&&idx>=0?'on':''}"><span class="dot"></span>${l}</div>`).join("");
@@ -282,7 +345,7 @@ $("btnStart").onclick=async()=>{
   const mime=FILE.type||"image/jpeg";
   // Dispara el trabajo. El endpoint bloquea hasta terminar; al volver, fija CURRENT y el poll
   // mantiene la página al día (por si luego hay más transiciones).
-  let res; try { res = await api("/api/start-real",{imageBase64:b64,mime}); } catch(e) { showNetError(); $("btnStart").disabled=false; return; }
+  let res; try { res = await api("/api/start-real",{imageBase64:b64,mime,profile:profileFromCfg(),keys:keysFromCfg()}); } catch(e) { showNetError(); $("btnStart").disabled=false; return; }
   if(res.error){ alert(res.error); $("btnStart").disabled=false; return; }
   CURRENT=res.job; if(res.store) STATE.store=res.store; render(); $("btnStart").disabled=false;
   if(CURRENT && CURRENT.id) startPolling(CURRENT.id);

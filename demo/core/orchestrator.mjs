@@ -31,6 +31,19 @@ export class Orchestrator {
 
   threshold() { return mode(this.env); }
 
+  /**
+   * Claves del trabajo en curso (BYOK): si el usuario trajo sus propias claves
+   * (Anthropic + Browserless) pisan las del servidor. Nunca se loguean.
+   */
+  _envFor(job) {
+    const k = job?.keys || {};
+    return {
+      ...this.env,
+      ANTHROPIC_API_KEY: k.anthropic || this.env.ANTHROPIC_API_KEY,
+      BROWSERLESS_TOKEN: k.browserless || this.env.BROWSERLESS_TOKEN,
+    };
+  }
+
   /** Crea y arranca un trabajo desde un "ticket" de la demo. */
   async start(ticketInput) {
     const job = { id: rid(), ticketInput, state: "recibido", steps: [], recipeId: null, ticket: null, profile: null, path: null, createdAt: nowIso() };
@@ -47,8 +60,8 @@ export class Orchestrator {
    */
   /** Crea el trabajo y lo ARRANCA en segundo plano; devuelve el job (estado inicial) de inmediato.
    *  El cliente debe hacer polling de /api/job hasta que salga de "recibido"/"analizando". */
-  async startReal({ bytes, mime, profile, readModel, exploreModel }) {
-    const job = { id: rid(), ticketInput: { profile, real: true, bytes, mime, readModel, exploreModel }, state: "recibido", steps: [], recipeId: null, ticket: null, profile, path: null, createdAt: nowIso() };
+  async startReal({ bytes, mime, profile, readModel, exploreModel, keys }) {
+    const job = { id: rid(), ticketInput: { profile, real: true, bytes, mime, readModel, exploreModel }, keys: keys || null, state: "recibido", steps: [], recipeId: null, ticket: null, profile, path: null, createdAt: nowIso() };
     this.jobs.set(job.id, job);
     this._ev(job, "recibido", "Ticket recibido (foto real).");
     // arranca en segundo plano; no se espera aqu�
@@ -60,7 +73,7 @@ export class Orchestrator {
     job.state = "analizando";
     this._ev(job, "lectura", "Analizando ticket (IA)�");
     try {
-      const read = await readTicketReal({ bytes, mime, env: this.env, model: readModel || this.env.ANTHROPIC_READ_MODEL });
+      const read = await readTicketReal({ bytes, mime, env: this._envFor(job), model: readModel || this.env.ANTHROPIC_READ_MODEL });
       job.ticket = read.fields;
       // Derivar la sucursal del ticket (texto: "Sucursal Malecon Restaurant" / "SUC. San Diego" / "Sucursal: ...").
       if (!job.ticket.branch) {
@@ -112,13 +125,13 @@ export class Orchestrator {
         const sd = createSessionDiscovery(session);
         try { st = await sd.nav.state(url); } catch (e) { job.state = "portal_error"; this._ev(job, "portal", `No se pudo abrir el portal: ${e.message}`); return this.publicJob(job); }
         this._ev(job, "portal", `Abierto: ${st.url} (campos visibles: ${st.inputs}).`);
-        disc = await discoverAndProposeRecipe({ nav: sd.nav, runSession: sd.runSession, entryUrl: st.url, ticket: read, profile, env: this.env, model: exploreModel || this.env.ANTHROPIC_EXPLORE_MODEL });
+        disc = await discoverAndProposeRecipe({ nav: sd.nav, runSession: sd.runSession, entryUrl: st.url, ticket: read, profile, env: this._envFor(job), model: exploreModel || this.env.ANTHROPIC_EXPLORE_MODEL });
       } else {
         // Sin sesión (p.ej. sin token) → camino viejo por /function.
-        const port = createBrowserlessRealPort({ token: this.env.BROWSERLESS_TOKEN, env: this.env });
+        const port = createBrowserlessRealPort({ token: this._envFor(job).BROWSERLESS_TOKEN, env: this._envFor(job) });
         try { st = await port.nav.state(url); } catch (e) { job.state = "portal_error"; this._ev(job, "portal", `No se pudo abrir el portal: ${e.message}`); return this.publicJob(job); }
         this._ev(job, "portal", `Abierto: ${st.url} (campos visibles: ${st.inputs}).`);
-        disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: st.url, ticket: read, profile, env: this.env, model: exploreModel || this.env.ANTHROPIC_EXPLORE_MODEL });
+        disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: st.url, ticket: read, profile, env: this._envFor(job), model: exploreModel || this.env.ANTHROPIC_EXPLORE_MODEL });
       }
       job.discoveryPath = disc.path; job.discoverySteps = disc.steps;
       this._ev(job, "descubrimiento", `Recorrido: ${disc.path.join(" → ")}`);
@@ -261,7 +274,7 @@ export class Orchestrator {
 
   async _startSession(job) {
     if (job.session) return job.session;
-    const s = new BrowserlessSession({ token: this.env.BROWSERLESS_TOKEN, timeoutMs: this.env.BROWSERLESS_SESSION_TIMEOUT_MS || undefined });
+    const s = new BrowserlessSession({ token: this._envFor(job).BROWSERLESS_TOKEN, timeoutMs: this.env.BROWSERLESS_SESSION_TIMEOUT_MS || undefined });
     await s.start();
     await s.attach();
     job.session = s;
@@ -301,8 +314,8 @@ export class Orchestrator {
       this._ev(job, "ensayo", `El ensayo llegó a una página siguiente: ${landedUrl}. Descubriendo (solo lectura) para extender la receta.`);
       try {
         // Usar la MISMA sesión viva si existe (conserva el estado que no vive en la URL).
-        const port = job.session ? createSessionDiscovery(job.session) : createBrowserlessRealPort({ token: this.env.BROWSERLESS_TOKEN, env: this.env });
-        const disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: landedUrl, ticket: job.ticket, profile: job.profile, env: this.env, model: this.env.ANTHROPIC_EXPLORE_MODEL });
+        const port = job.session ? createSessionDiscovery(job.session) : createBrowserlessRealPort({ token: this._envFor(job).BROWSERLESS_TOKEN, env: this._envFor(job) });
+        const disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: landedUrl, ticket: job.ticket, profile: job.profile, env: this._envFor(job), model: this.env.ANTHROPIC_EXPLORE_MODEL });
         this._ev(job, "descubrimiento", `Página 2 recorrida: ${disc.path.join(" → ")}`);
         // Si la página 2 trae un CAPTCHA, el explorador lo habrá marcado con human_captcha en su receta.
         if (disc.recipe && disc.recipe.steps.some(s => s.op !== "goto")) {
@@ -389,8 +402,8 @@ export class Orchestrator {
     if (!hasFinal && out.url) {
       this._ev(job, "captcha", `Tras el CAPTCHA la sesión quedó en ${out.url}. Descubriendo (solo lectura) para completar la receta.`);
       try {
-        const port = job.session ? createSessionDiscovery(job.session) : createBrowserlessRealPort({ token: this.env.BROWSERLESS_TOKEN, env: this.env });
-        const disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: out.url, ticket: job.ticket, profile: job.profile, env: this.env, model: this.env.ANTHROPIC_EXPLORE_MODEL });
+        const port = job.session ? createSessionDiscovery(job.session) : createBrowserlessRealPort({ token: this._envFor(job).BROWSERLESS_TOKEN, env: this._envFor(job) });
+        const disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: out.url, ticket: job.ticket, profile: job.profile, env: this._envFor(job), model: this.env.ANTHROPIC_EXPLORE_MODEL });
         this._ev(job, "descubrimiento", `Continuación recorrida: ${disc.path.join(" → ")}`);
         if (disc.recipe && disc.recipe.steps.some(s => s.op !== "goto")) {
           const extended = extendRecipe(currentRecipe, disc.recipe, out.url);

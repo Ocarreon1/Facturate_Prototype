@@ -34,6 +34,22 @@ $env:BROWSERLESS_TOKEN="..."
 
 ---
 
+## BYOK — cada quien trae sus propias claves y su perfil fiscal
+
+Para que tú y Diego prueben **sin compartir claves ni presupuesto**, la UI acepta:
+
+1. **Tus claves** (Anthropic + Browserless): se escriben en el panel «Tu configuración» de
+   `/live` (y la Anthropic key en el lector). Se guardan **solo en tu navegador** (localStorage)
+   y viajan por HTTPS con cada solicitud. **Pisan** las claves del servidor si las hay; si las
+   dejas vacías, se usan las del servidor.
+2. **Tu perfil fiscal** (RFC, razón social, CP, régimen, uso de CFDI, correo): para que la factura
+   salga a **tu** nombre. Mismo panel, mismo localStorage.
+
+> Regla de oro: **nunca** pongas claves en el código ni las compartas por el repo. Cada quien
+> usa su propia cuenta y paga su propio consumo.
+
+---
+
 ## 2) Desplegar el LECTOR en un sitio en vivo
 
 El **lector** solo lee el ticket (Anthropic Haiku) y **no usa Browserless**. Es un sitio estático

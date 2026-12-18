@@ -44,6 +44,15 @@ const SCENARIOS = {
 
 const json = (res, data, status = 200) => { res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }); res.end(JSON.stringify(data)); };
 const readBody = (req, limit = 200_000) => new Promise((resolve, reject) => { let b = ""; let n = 0; req.on("data", (c) => { n += c.length; if (n > limit) { reject(new Error("body too large")); req.destroy(); return; } b += c; }); req.on("end", () => { try { resolve(b ? JSON.parse(b) : {}); } catch { resolve({}); } }); });
+/** Sanitiza las claves que trae el navegador (BYOK). Solo strings no vacías; nunca se loguean. */
+const pickKeys = (keys) => {
+  const out = {};
+  if (keys && typeof keys === "object") {
+    if (typeof keys.anthropic === "string" && keys.anthropic.trim()) out.anthropic = keys.anthropic.trim();
+    if (typeof keys.browserless === "string" && keys.browserless.trim()) out.browserless = keys.browserless.trim();
+  }
+  return out;
+};
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
@@ -52,16 +61,16 @@ const server = http.createServer(async (req, res) => {
     // ── API ──────────────────────────────────────────────────────────────
     if (p === "/api/state" && req.method === "GET") {
       return json(res, { scenarios: SCENARIOS, profile: PROFILE, mode: orch.threshold(), threshold: orch.env.PROMOTION_THRESHOLD, store: orch.publicStore(),
-        realMode: { ready: Boolean(env.ANTHROPIC_API_KEY && env.BROWSERLESS_TOKEN), hasAnthropic: Boolean(env.ANTHROPIC_API_KEY), hasBrowserless: Boolean(env.BROWSERLESS_TOKEN), readModel: env.ANTHROPIC_READ_MODEL, exploreModel: env.ANTHROPIC_EXPLORE_MODEL } });
+        realMode: { ready: Boolean(env.ANTHROPIC_API_KEY && env.BROWSERLESS_TOKEN), hasAnthropic: Boolean(env.ANTHROPIC_API_KEY), hasBrowserless: Boolean(env.BROWSERLESS_TOKEN), readModel: env.ANTHROPIC_READ_MODEL, exploreModel: env.ANTHROPIC_EXPLORE_MODEL, byok: true } });
     }
     if (p === "/api/start-real" && req.method === "POST") {
-      // Recibe { imageBase64, mime } y usa el lector/explorador REAL. Perfil desde scripts/profile.example.json si existe.
+      // Recibe { imageBase64, mime, profile?, keys? }. Perfil y claves del navegador (BYOK) pisan las del servidor.
       const body = await readBody(req, 12 * 1024 * 1024);
       if (!body.imageBase64) return json(res, { error: "falta imageBase64" }, 400);
       let profile = body.profile;
       if (!profile) { try { profile = JSON.parse(await readFile(join(__dirname, "..", "scripts", "profile.example.json"), "utf8")); } catch { profile = PROFILE; } }
       let bytes; try { bytes = new Uint8Array(Buffer.from(body.imageBase64, "base64")); } catch { return json(res, { error: "imagen inválida" }, 400); }
-      const job = await orch.startReal({ bytes, mime: body.mime || "image/jpeg", profile });
+      const job = await orch.startReal({ bytes, mime: body.mime || "image/jpeg", profile, keys: pickKeys(body.keys) });
       return json(res, { job, store: orch.publicStore() });
     }
     if (p === "/api/start" && req.method === "POST") {

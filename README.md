@@ -44,3 +44,7 @@ node --test demo/test/*.test.mjs   # 76 pruebas
 
 En variables de entorno del shell / `.env` / host — **nunca en código**. La lista completa está en
 `DEPLOY.md`.
+
+Además, la UI soporta **BYOK**: cada usuario escribe sus propias claves (Anthropic + Browserless) y
+su perfil fiscal en el navegador (localStorage); pisan las del servidor. Ideal para que cada quien
+pruebe con su propio presupuesto.
