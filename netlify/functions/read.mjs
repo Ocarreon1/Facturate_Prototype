@@ -67,24 +67,27 @@ export function normalizeTicketFields(fields) {
 
 const CORS = {
   "access-control-allow-origin": "*",
-  "access-control-allow-methods": "POST,OPTIONS",
+  "access-control-allow-methods": "POST,OPTIONS,GET",
   "access-control-allow-headers": "content-type",
 };
 
-const json = (obj, statusCode = 200) => ({
-  statusCode,
+const json = (obj, status = 200) => new Response(JSON.stringify(obj), {
+  status,
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...CORS },
-  body: JSON.stringify(obj),
 });
 
-export default async function handler(event) {
-  if (event.httpMethod === "OPTIONS") {
-    return { statusCode: 204, headers: { ...CORS }, body: "" };
+export default async function handler(req) {
+  const method = req?.method || "GET";
+
+  if (method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: { ...CORS } });
   }
-  if (event.httpMethod !== "POST") return json({ error: "Método no permitido" }, 405);
+  if (method !== "POST") {
+    return json({ error: "Método no permitido — usa POST con { imageBase64, mime?, apiKey? }" }, 405);
+  }
 
   let payload;
-  try { payload = JSON.parse(event.body || "{}"); }
+  try { payload = await req.json(); }
   catch { return json({ error: "JSON inválido" }, 400); }
 
   const { imageBase64, mime, apiKey } = payload || {};
