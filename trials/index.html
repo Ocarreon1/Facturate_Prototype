@@ -39,7 +39,7 @@
   <div class="card">
     <h2>1 · Ticket</h2>
     <input id="apiKey" type="password" autocomplete="off" placeholder="Tu Anthropic API key (opcional; se usa para leer)" style="margin-bottom:12px" />
-    <label class="drop" for="file"><b>Haz clic o arrastra</b> una foto/PDF del ticket<br><span class="muted">(JPG / PNG / PDF)</span></label>
+    <label class="drop" id="drop" for="file"><b>Haz clic o arrastra</b> una foto/PDF del ticket<br><span class="muted">(JPG / PNG / PDF)</span></label>
     <input id="file" type="file" accept="image/*,application/pdf" style="display:none" />
     <img id="preview" alt="preview" />
     <div class="muted" id="fileInfo" style="font-size:12px;margin-top:8px"></div>
@@ -72,6 +72,9 @@
   keyEl.oninput = () => { try { localStorage.setItem(KEY_STORE, keyEl.value); } catch {} };
 
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // Si algo falla en el JS de la página, muéstralo en pantalla (nunca fallar en silencio).
+  window.onerror = (msg) => { const s = $("status"); if (s) s.innerHTML = '<span class="bad">Error en la página:</span> ' + esc(String(msg)); };
 
   function setFile(f) {
     FILE = f; if (!f) return;
