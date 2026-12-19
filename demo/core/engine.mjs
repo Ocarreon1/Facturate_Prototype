@@ -53,16 +53,40 @@ const GATE_KEYS = ["accountRequired", "captcha", "savedDataSource", "singleClick
 // `human_captcha` = "un CAPTCHA es un paso HUMANO": el motor pausa, entrega la sesión en vivo a
 // la persona y reanuda la MISMA sesión cuando ella dice "ya lo resolví". `captcha` se acepta
 // como alias histórico (mismo significado; ya no se intenta resolver automáticamente).
-const STEP_OPS = ["goto", "dismiss", "fill", "select", "check", "waitFor", "click", "clickText", "selectOption", "human_captcha", "captcha", "compareStored", "chooseOption", "expectChecked", "checkSignals", "final", "result"];
+const STEP_OPS = ["goto", "dismiss", "fill", "select", "check", "waitFor", "click", "clickText", "selectOption", "human_captcha", "captcha", "human_gate", "compareStored", "chooseOption", "expectChecked", "checkSignals", "final", "result"];
 const SIGNAL_KINDS = ["success", "pending", "already_invoiced", "rejected", "portal_error", "needs_registration", "captcha_wrong"];
 
-/** ¿El paso es un CAPTCHA humano? (acepta el nombre nuevo y el alias histórico). */
-export const isCaptchaStep = (s) => Boolean(s && (s.op === "human_captcha" || s.op === "captcha"));
+/** Tipos de puerta humana que el motor reconoce en un paso `human_gate`. */
+export const HUMAN_GATE_TYPES = ["captcha", "login", "bot_check", "manual_field"];
+
+/** ¿El paso es una PUERTA HUMANA (human_gate o sus alias human_captcha/captcha)? */
+export const isHumanGateStep = (s) => Boolean(s && (s.op === "human_gate" || s.op === "human_captcha" || s.op === "captcha"));
+
+/** Tipo de puerta humana de un paso (captcha|login|bot_check|manual_field|null). */
+export const gateTypeOf = (s) => {
+  if (!s || typeof s !== "object") return null;
+  if (s.op === "human_gate") return HUMAN_GATE_TYPES.includes(s.type) ? s.type : "captcha";
+  if (s.op === "human_captcha" || s.op === "captcha") return "captcha";
+  return null;
+};
+
+/** ¿El paso es un CAPTCHA humano? (acepta el nombre nuevo, el alias histórico y human_gate type:"captcha"). */
+export const isCaptchaStep = (s) => gateTypeOf(s) === "captcha";
+
+/** Mensaje humano por defecto para cada tipo de puerta (fallback si el explorador no lo da). */
+export function defaultGateMessage(type) {
+  return {
+    captcha: "Resuelve el CAPTCHA en la sesión en vivo.",
+    login: "Inicia sesión en el portal con tus credenciales en la sesión en vivo.",
+    bot_check: "Pasa la verificación «eres humano» del portal en la sesión en vivo.",
+    manual_field: "Escribe en el campo el valor que la máquina no pudo llenar.",
+  }[type] || "";
+}
 
 /**
  * Clasifica la receta en COMPLETA o PARCIAL (para el validador y la promoción).
  *   complete = >=1 campo Y exactamente 1 op:"final" Y >=1 señal de éxito.
- *   partial  = >=1 campo Y sin "final" Y (una pausa human_captcha O el flag explícito partial:true).
+ *   partial  = >=1 campo Y sin "final" Y (una pausa human_gate/human_captcha O el flag explícito partial:true).
  * Cualquier otra cosa NO es una receta aceptable.
  */
 export function recipeCompleteness(recipe) {
@@ -70,7 +94,7 @@ export function recipeCompleteness(recipe) {
   const steps = recipe?.steps || [];
   const finals = steps.filter(s => s && s.op === "final").length;
   const successSignals = (recipe?.signals || []).filter(s => s && s.kind === "success").length;
-  const hasPause = steps.some(isCaptchaStep);
+  const hasPause = steps.some(isHumanGateStep);
   const flaggedPartial = recipe?.partial === true;
   const complete = fields >= 1 && finals === 1 && successSignals >= 1;
   const partial = fields >= 1 && finals === 0 && (hasPause || flaggedPartial);
@@ -102,12 +126,21 @@ export function validateRecipe(r) {
     if (s.op === "final") need((typeof s.selector === "string" && s.selector.trim().length > 0) || (typeof s.text === "string" && s.text.trim().length > 0), "final requiere selector o text.");
     if (s.op === "click") need(typeof s.selector === "string" && s.selector.trim().length > 0, "click requiere selector.");
     if (s.op === "clickText") need(typeof s.text === "string" && s.text.trim().length > 0, "clickText requiere text.");
-    if (isCaptchaStep(s)) {
-      // Un paso human_captcha NO necesita selectores: el motor pausa y la PERSONA resuelve el
-      // CAPTCHA en la sesión en vivo. Si el modelo aporta el campo/la imagen/botón, se conservan
-      // como pistas para validar que la página ya pasó (pero no son obligatorios).
-      for (const k of ["input", "image", "submit"]) if (s[k] != null && typeof s[k] !== "string") errors.push(`human_captcha.${k} debe ser texto (selector).`);
-      need(s.until == null || (typeof s.until === "object" && (typeof s.until.text === "string" || typeof s.until.selector === "string")), "human_captcha.until requiere text o selector.");
+    if (isHumanGateStep(s)) {
+      // Un paso human_gate es una PAUSA HUMANA: el motor pausa y la PERSONA resuelve la puerta
+      // en la sesión en vivo. type + message describen qué debe hacer la persona; manual_field
+      // además lleva el `value` exacto que hay que escribir.
+      if (s.op === "human_gate") {
+        need(HUMAN_GATE_TYPES.includes(s.type), `human_gate.type debe ser uno de: ${HUMAN_GATE_TYPES.join("|")}.`);
+        need(typeof s.message === "string" && s.message.trim().length > 0, "human_gate requiere message (qué debe hacer la persona).");
+        if (s.type === "manual_field") need(typeof s.value === "string" && s.value.length > 0, "human_gate manual_field requiere value (el valor a escribir).");
+      }
+      // Pistas de CAPTCHA (solo para puertas de tipo captcha, incluido human_gate type:"captcha").
+      // No son obligatorias: el motor pausa y la persona resuelve en la sesión en vivo.
+      if (gateTypeOf(s) === "captcha") {
+        for (const k of ["input", "image", "submit"]) if (s[k] != null && typeof s[k] !== "string") errors.push(`human_captcha.${k} debe ser texto (selector).`);
+        need(s.until == null || (typeof s.until === "object" && (typeof s.until.text === "string" || typeof s.until.selector === "string")), "human_captcha.until requiere text o selector.");
+      }
     }
     if (s.op === "selectOption") need(typeof s.selector === "string" && s.selector.trim().length > 0 && typeof s.label === "string" && s.label.trim().length > 0, "selectOption requiere selector y label.");
     // Pseudoclases de texto (:has-text/:contains) NO son válidas para querySelector: rechazarlas.
@@ -117,7 +150,7 @@ export function validateRecipe(r) {
   const completeness = recipeCompleteness(r);
   need(completeness.fields >= 1, "fields requerido: la receta debe declarar al menos un campo.");
   need(completeness.finals <= 1, "La receta no puede tener más de un paso final.");
-  need(completeness.complete || completeness.partial, "La receta no es COMPLETA (>=1 campo, exactamente 1 op:'final', >=1 señal de éxito) ni una pausa PARCIAL explícita (human_captcha o partial:true sin 'final').");
+  need(completeness.complete || completeness.partial, "La receta no es COMPLETA (>=1 campo, exactamente 1 op:'final', >=1 señal de éxito) ni una pausa PARCIAL explícita (human_gate/human_captcha o partial:true sin 'final').");
   if (completeness.partial) need(r.status === "draft", "Una receta PARCIAL solo puede estar en status 'draft' (nunca 'trusted').");
   if (r.signals) for (const sig of r.signals) need(SIGNAL_KINDS.includes(sig.kind), `signal kind inválido: ${sig.kind}`);
   if (r.gates) {

@@ -11,9 +11,9 @@
 // persona en ESA página y no la recargamos.
 import { SELECT_OPTION_EVAL } from "./explorer-kit/widgets.mjs";
 import { BrowserlessSession, sleep } from "./browserless-session.mjs";
-import { isCaptchaStep, checkDeadline } from "./engine.mjs";
+import { isCaptchaStep, isHumanGateStep, gateTypeOf, defaultGateMessage, checkDeadline } from "./engine.mjs";
 
-export { isCaptchaStep };
+export { isCaptchaStep, isHumanGateStep, gateTypeOf };
 
 /** hostname (sin www) de una URL, o "" si no es URL válida. */
 const hostOf = (u) => { try { return new URL(String(u || "")).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
@@ -41,6 +41,17 @@ export function compileSteps(recipe, values) {
     return String(cur);
   });
   return recipe.steps.map(s => {
+    if (s.op === "human_gate") {
+      const type = gateTypeOf(s);
+      return {
+        op: "human_gate",
+        type,
+        message: s.message || defaultGateMessage(type),
+        value: s.value != null ? interp(s.value) : null,
+        selector: s.selector || s.input || null,
+        untilText: s.until?.text || s.text || null,
+      };
+    }
     if (isCaptchaStep(s)) return { op: "human_captcha", untilText: s.until?.text || s.text || null, hint: s.reason || "CAPTCHA" };
     if (s.op === "fill") return { op: "fill", selector: s.selector, value: interp(s.value), verify: s.verify || "exact" };
     if (s.op === "click") return { op: "click", selector: s.selector, untilText: s.until?.text || null };
@@ -86,6 +97,22 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
         note("human_captcha", "stop", "CAPTCHA requiere a la persona en la sesión en vivo.");
         out.status = "needs_captcha"; out.message = "CAPTCHA: la persona lo resuelve en la sesión en vivo.";
         out.stepIndex = i; out.pendingCaptcha = { index: i, hint: s.hint, untilText: s.untilText, url: session._lastUrl || "" };
+        out.gateType = "captcha";
+        return out;
+      }
+
+      if (s.op === "human_gate") {
+        // PUERTA HUMANA unificada (login / bot_check / manual_field / captcha): no se intenta resolver.
+        // Se entrega la MISMA pestaña en vivo para que la persona la pase; nunca se da el clic final.
+        note("human_gate", "stop", `${s.type}: ${s.message || ""}`);
+        out.status = "needs_human";
+        out.gateType = s.type;
+        out.gateMessage = s.message || "";
+        out.gateValue = s.value ?? null;
+        out.gateSelector = s.selector || null;
+        out.message = s.message || defaultGateMessage(s.type);
+        out.stepIndex = i;
+        out.pendingGate = { index: i, type: s.type, message: s.message || "", value: s.value ?? null, selector: s.selector || null, untilText: s.untilText, url: session._lastUrl || "" };
         return out;
       }
 
@@ -221,7 +248,7 @@ export async function runRecipeReal({ recipe, values, mode, token, baseUrl, sess
   if (!s.id) await s.start();
   await s.attach();
   const outcome = await runPhaseInSession({ session: s, recipe, values, mode, startIndex });
-  if (outcome.status === "needs_captcha") {
+  if (outcome.status === "needs_captcha" || outcome.status === "needs_human") {
     try { const live = await s.liveURL(); outcome.liveUrl = live.liveUrl; outcome.expiresAt = live.expiresAt; }
     catch (e) { outcome.message += ` (no se pudo abrir la sesión en vivo: ${e.message})`; }
   }

@@ -62,10 +62,21 @@ export const SKILLS = [
     ],
   },
   {
-    id: "wall",
-    when: "No puedes avanzar por un BLOQUEO REAL: login/cuenta que no tienes, un campo que rechaza el dato, un error del portal. (Un CAPTCHA NO es un muro: es human_captcha. Un formulario llenable NO es un muro.)",
+    id: "human_gate",
+    when: "La página pide ALGO QUE SOLO UNA PERSONA puede hacer y que NO es un CAPTCHA: un login/cuenta, una verificación anti-bot (Cloudflare 'verifying you are human'), o un campo que la máquina no puede llenar/leer.",
     how: [
-      'Responde decision="wall" con reason exacto (p.ej. "login requerido", "campo rechaza el dato", "error del portal").',
+      'No es un muro: es una PUERTA HUMANA. Inserta un step op:"human_gate" en el punto exacto, con type="login" | "bot_check" | "manual_field".',
+      'message: qué debe hacer la persona (claro y breve, p.ej. "Inicia sesión con tu cuenta del portal").',
+      'manual_field: además lleva value="<el valor exacto a escribir>" (o el placeholder {{campo}} si el valor viene del ticket/perfil) y el selector del campo.',
+      'Al marcarlo, el DESCUBRIMIENTO TERMINA AHÍ: devuelve decision="propose" con la receta PARCIAL (los pasos ejecutados + el human_gate). El motor pausará, abrirá la sesión en vivo y reanudará la MISMA sesión cuando la persona diga "ya lo hice".',
+    ],
+    detect: (s) => /login|password|contrase|bot.?check|turnstile|verify(ing)? you (are|'re) human|solo lectura|readonly/i.test([s?.alt, s?.cls, s?.aria, s?.ph, s?.name, s?.id].join(" ")),
+  },
+  {
+    id: "wall",
+    when: "No puedes avanzar por un BLOQUEO DURO: HTTP 403 / acceso denegado, un error del portal, o el portal caído. (Un CAPTCHA NO es un muro: es human_captcha. Un login, una verificación anti-bot o un campo que no puedes llenar tampoco son muros: son human_gate. Un formulario llenable NO es un muro.)",
+    how: [
+      'Responde decision="wall" con reason exacto (p.ej. "HTTP 403", "error del portal", "portal no disponible").',
       "No lo simules ni reintentes en bucle; el motor lo manda a revisión humana (fallback).",
     ],
   },

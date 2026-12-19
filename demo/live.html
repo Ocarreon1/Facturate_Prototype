@@ -147,6 +147,19 @@
           </div>
           <div class="muted" style="font-size:12px;margin-top:8px">Solo haz lo que pida la verificación. El navegador es el MISMO que siguió con la receta: al continuar, Factúrate retoma la receta justo después del CAPTCHA y no recarga la página.</div>
         </div>
+        <div id="humanGateBanner" class="banner hidden">
+          <h3 id="gateTitle" style="margin:0 0 6px;font-size:15px"></h3>
+          <div class="muted" id="gateNote" style="font-size:13px;margin-bottom:10px"></div>
+          <div id="gateValueBox" class="hidden" style="background:var(--muted);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px"></div>
+          <iframe id="gateFrame" title="Sesión en vivo del portal" sandbox="allow-same-origin allow-scripts" allow="clipboard-read; clipboard-write"
+            style="width:100%;height:520px;max-height:70vh;border:2px solid var(--warn);border-radius:10px;background:#fff"></iframe>
+          <div class="row" style="margin-top:10px">
+            <button class="primary" id="btnHumanDone">Ya lo hice — continuar</button>
+            <a id="gateOpen" class="ghost" style="text-decoration:none;padding:11px 16px;border-radius:10px" target="_blank" rel="noopener">¿No se ve? Ábrelo en grande</a>
+            <span class="muted" id="gateExp" style="font-size:12px"></span>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:8px">Haz solo lo que pida la puerta. El navegador es el MISMO que siguió con la receta: al continuar, Factúrate retoma justo después y no recarga la página.</div>
+        </div>
         <div id="fallbackBanner" class="banner alert hidden"></div>
 
         <div class="ev" id="events"></div>
@@ -169,7 +182,7 @@
 
 <script>
 const $=(id)=>document.getElementById(id);
-const STAGES=[["lectura","Leer (IA)"],["descubrimiento","Descubrir"],["confirmacion","Confirmar"],["ensayo","Ensayo"],["envio","Envío"]];
+const STAGES=[["read","Leer"],["portal","Portal"],["filling","Llenando"],["gate","Puerta"]];
 let STATE=null, CURRENT=null, FILE=null;
 
 // ── Configuración local (BYOK + datos fiscales) — vive solo en tu navegador ──
@@ -219,14 +232,12 @@ const esc=(s)=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;
 
 function stageIdx(job){
   if(!job) return -1; const s=job.state;
-  if(s==="recibido"||s==="necesita_datos"||s==="sin_navegador"||s==="portal_error"||s==="sin_receta"||s==="error") return 0;
-  if(s==="cabecera") return 1;
-  if(s==="propuesta_pendiente_confirmar") return 1;
-  if(s==="confirmada") return 2;
-  if(s==="requiere_revision_humana"||s==="canal_manual"||s==="rechazada") return 1;
-  if(s==="needs_captcha") return job.mode==="submit"?4:3;
-  if(s==="ensayada") return 3;
-  if(s==="enviada"||s==="incierta"||s==="detenida") return 4;
+  // viaje: leer → portal encontrado → llenando → puerta humana
+  if(s==="recibido"||s==="analizando"||s==="necesita_datos"||s==="sin_navegador"||s==="portal_error"||s==="sin_receta"||s==="error") return 0;
+  if(s==="propuesta_pendiente_confirmar"||s==="confirmada"||s==="requiere_revision_humana"||s==="canal_manual"||s==="rechazada") return 1;
+  if(s==="ensayando"||s==="ensayada"||s==="listo_para_aprobar"||s==="promovida"||s==="enviando") return 2;
+  if(s==="needs_human"||s==="needs_captcha") return 3;
+  if(s==="enviada"||s==="incierta"||s==="detenida") return 2;
   return job.discoveryPath?1:0;
 }
 
@@ -248,8 +259,8 @@ function render(){
   $("stateBadge").innerHTML=CURRENT?`<span class="${s==='enviada'?'A':'B'}">${esc(s)}</span>`:"";
 
   // gate / captcha / fallback banners
-  const gb=$("gateBanner"), fb=$("fallbackBanner"), cb=$("captchaBanner");
-  if(CURRENT&&CURRENT.gate){ gb.classList.remove("hidden"); gb.innerHTML=`<b>Puerta: ${esc(CURRENT.gate.reason||"")}</b> — la persona la resuelve en la misma sesión (enlace en vivo). No se envió nada.`; } else gb.classList.add("hidden");
+  const gb=$("gateBanner"), fb=$("fallbackBanner"), cb=$("captchaBanner"), hgb=$("humanGateBanner");
+  if(CURRENT&&CURRENT.gate&&CURRENT.gate.reason&&CURRENT.state!=="needs_human"){ gb.classList.remove("hidden"); gb.innerHTML=`<b>Puerta: ${esc(CURRENT.gate.reason||"")}</b> — la persona la resuelve en la misma sesión (enlace en vivo). No se envió nada.`; } else gb.classList.add("hidden");
   if(CURRENT&&CURRENT.captcha){
     cb.classList.remove("hidden");
     $("captchaNote").innerHTML=`El portal pide un CAPTCHA. <b>Resuélvelo en la ventana de abajo</b> (es la misma sesión del navegador). Cuando lo hayas resuelto y la página haya avanzado, pulsa <b>«Ya lo resolví — continuar»</b>.`;
@@ -258,6 +269,20 @@ function render(){
     else { $("captchaNote").innerHTML+=" <span class='bad'>No se recibió un enlace en vivo; revisa el log.</span>"; }
     if(CURRENT.captcha.expiresAt){ const left=Math.max(0,Math.round((Date.parse(CURRENT.captcha.expiresAt)-Date.now())/1000)); $("captchaExp").textContent=`expira en ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`; }
   } else { cb.classList.add("hidden"); $("captchaFrame").src="about:blank"; }
+  if(CURRENT&&CURRENT.state==="needs_human"&&CURRENT.gate){
+    hgb.classList.remove("hidden");
+    const g=CURRENT.gate;
+    const titles={captcha:"🛡 Verificación del portal",login:"🔐 Inicia sesión en el portal",bot_check:"🤖 Verifica que eres humano",manual_field:"⌨️ Falta un dato que solo tú puedes escribir"};
+    $("gateTitle").textContent=titles[g.type]||"Una persona necesita intervenir";
+    $("gateNote").textContent=g.message||"Haz lo que pide el portal en la ventana de abajo.";
+    const vb=$("gateValueBox");
+    if(g.type==="manual_field"&&g.value){ vb.classList.remove("hidden"); vb.innerHTML=`<b>Escribe esto en el campo:</b> <code style="font-size:14px">${esc(g.value)}</code>${g.selector?` <span class="muted">(campo ${esc(g.selector)})</span>`:""}`; }
+    else vb.classList.add("hidden");
+    const live=g.liveUrl||"";
+    if(live){ $("gateOpen").href=live; if($("gateFrame").src!==live) $("gateFrame").src=live; }
+    else { $("gateNote").textContent=(g.message||"Haz lo que pide el portal en la ventana de abajo.")+" (No se recibió un enlace en vivo; revisa el log.)"; }
+    if(g.expiresAt){ const left=Math.max(0,Math.round((Date.parse(g.expiresAt)-Date.now())/1000)); $("gateExp").textContent=`expira en ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`; }
+  } else { hgb.classList.add("hidden"); $("gateFrame").src="about:blank"; }
   if(CURRENT&&CURRENT.clientMessage){ fb.classList.remove("hidden"); fb.innerHTML=`<b>Mensaje al cliente:</b> "${esc(CURRENT.clientMessage)}"<br><span class="muted">Alerta interna: ${CURRENT.internalAlert?'creada para revisión humana':'—'}</span>`; } else fb.classList.add("hidden");
 
   // events
@@ -289,6 +314,7 @@ function render(){
   if(!CURRENT) note="Sube una foto y pulsa «Leer ticket y arrancar».";
   else if(s==="propuesta_pendiente_confirmar") note="Sonnet 5 propuso una ruta + receta. Confírmala como backend para continuar.";
   else if(s==="confirmada") note="Ruta confirmada. Lanza un ensayo (llena el portal real, NO emite).";
+  else if(s==="needs_human") note="El portal pide algo que solo tú puedes hacer. Hazlo en la ventana de la sesión en vivo y pulsa «Ya lo hice — continuar».";
   else if(s==="needs_captcha") note="CAPTCHA: resuélvelo en la ventana de la sesión en vivo y pulsa «Ya lo resolví — continuar».";
   else if(s==="requiere_revision_humana"||s==="canal_manual") note="El caso se envió a revisión humana (fallback). Ver mensaje al cliente.";
   else if(s==="ensayada") note="Ensayo terminado. Revisa el log; si quedó limpio, promueve y envía.";
@@ -359,6 +385,13 @@ $("btnCaptchaDone").onclick=async()=>{
   try { await withJob(await api("/api/captcha-done",{jobId:CURRENT.id})); }
   catch(e){ alert("No se pudo reanudar: "+e.message); }
   $("btnCaptchaDone").disabled=false; $("btnCaptchaDone").textContent="Ya lo resolví — continuar";
+};
+$("btnHumanDone").onclick=async()=>{
+  if(!CURRENT||!CURRENT.id) return;
+  $("btnHumanDone").disabled=true; $("btnHumanDone").textContent="Reanudando la misma sesión…";
+  try { await withJob(await api("/api/human-done",{jobId:CURRENT.id})); }
+  catch(e){ alert("No se pudo reanudar: "+e.message); }
+  $("btnHumanDone").disabled=false; $("btnHumanDone").textContent="Ya lo hice — continuar";
 };
 $("btnApprove").onclick=async()=>{ await withJob(await api("/api/approve",{jobId:CURRENT.id})); };
 $("btnSubmit").onclick=async()=>{ if(!confirm("Esto da el clic final y EMITE la factura. ¿Seguro?")) return; await withJob(await api("/api/submit-real",{jobId:CURRENT.id})); };

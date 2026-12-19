@@ -104,6 +104,12 @@ const server = http.createServer(async (req, res) => {
       try { return json(res, { job: await orch.resumeCaptcha(jobId, { by: "persona (demo)" }), store: orch.publicStore() }); }
       catch (e) { return json(res, { error: e.message }, 409); }
     }
+    if (p === "/api/human-done" && req.method === "POST") {
+      // La persona dice "Ya lo hice" (puerta humana: login / bot_check / manual_field): reanuda la MISMA sesión.
+      const { jobId } = await readBody(req);
+      try { return json(res, { job: await orch.resumeHuman(jobId, { by: "persona (demo)" }), store: orch.publicStore() }); }
+      catch (e) { return json(res, { error: e.message }, 409); }
+    }
     if (p === "/api/approve" && req.method === "POST") {
       const { jobId } = await readBody(req);
       return json(res, { job: await orch.approve(jobId, { by: "revisor (demo)" }), store: orch.publicStore() });

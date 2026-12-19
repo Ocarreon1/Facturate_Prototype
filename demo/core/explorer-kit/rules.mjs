@@ -10,14 +10,16 @@ parece a otro; descúbrelo observando.`,
 
   honesty: `HONESTIDAD RADICAL: si de verdad no puedes avanzar, NO inventes selectores ni bucles de
 reintento; declara decision="wall" con la razón exacta. Un muro honesto vale más que una receta inventada.
-PERO "wall" es SOLO para BLOQUEOS REALES: login/cuenta que no tienes, un campo que rechaza el dato tras intentarlo,
-o un error explícito del portal. (Un CAPTCHA NO es un muro: es un paso humano — ver la skill human_captcha.)
+PERO "wall" es SOLO para BLOQUEOS DUROS: HTTP 403 / "acceso denegado", un error del portal o el portal caído.
+Lo que UNA PERSONA puede resolver en la sesión en vivo NO es un muro, es una PUERTA HUMANA (human_gate):
+un login/cuenta, una verificación anti-bot, o un campo que no puedes llenar/leer. (Un CAPTCHA tampoco es muro:
+es human_gate type="captcha" — ver la skill human_captcha.)
 Un FORMULARIO que se puede llenar NO es
 un muro: si ves campos, LLÉNALOS con los placeholders y avanza. Ante la duda entre "wall" y "continue": elige "continue".
 CAPTCHA: UN CAPTCHA ES UN PASO HUMANO, no un problema del solucionador. Si ves CUALQUIER CAPTCHA (imagen de código,
 "no soy un robot", reCAPTCHA, hCaptcha, Turnstile, una verificación), NO intentes resolverlo (no hay ninguna acción de resolver),
 NO lo evadas y NO declares wall por eso: la persona lo resolverá en una sesión en vivo. Lo ÚNICO que haces es insertar
-un paso op:"human_captcha" en el punto EXACTO del flujo donde aparece.`,
+un paso op:"human_gate" type:"captcha" (o su alias op:"human_captcha") en el punto EXACTO del flujo donde aparece.`,
 
   observeFirst: `OBSERVA ANTES DE ACTUAR: en cada turno recibes el estado de la página (texto visible,
 botones, bloques clicables, campos con su selector "hint", iframes, URL). Decide con base en lo que VES,
@@ -60,6 +62,8 @@ secuencia que ejecutaste (la que funcionó). En la receta, cada fill lleva value
 p.ej. "referencia"); selectOption lleva valueOrLabel = texto visible de la opción o nombre del campo; clickText lleva
 text; los demás en blanco.`,
 
+  humanGate: `PUERTA HUMANA (op:"human_gate"): un login/cuenta, una verificación anti-bot (Cloudflare "verifying you are human"), o un campo que NO puedes llenar/leer NO son muros: son pasos que UNA PERSONA resuelve en la sesión en vivo. Inserta un step op:"human_gate" con type="login" | "bot_check" | "manual_field" (captcha usa type="captcha" o el alias op:"human_captcha"), message="<qué debe hacer la persona>" (claro y breve), y para manual_field value="<el valor exacto a escribir>" (puede ser un placeholder {{campo}} si viene del ticket/perfil). Al marcarlo, el DESCUBRIMIENTO TERMINA AHÍ (igual que con human_captcha): responde decision="propose" con la receta PARCIAL. El motor pausa, entrega la sesión en vivo y reanuda la MISMA sesión cuando la persona diga "ya lo hice".`,
+
   humanCaptcha: `CAPTCHA = PASO HUMANO (op:"human_captcha"). Cuando la pantalla muestra un CAPTCHA, NO lo resuelvas,
 NO lo evadas y NO hagas wall: inserta en la receta un step op:"human_captcha" en el punto exacto donde aparece (después
 del último paso que lleva a esa pantalla). IMPORTANTE: al marcar human_captcha, el DESCUBRIMIENTO TERMINA AHÍ — la sesión
@@ -90,7 +94,7 @@ de lo que ves en la imagen si no está en el estado observado.`,
 
   fieldMapping: `MAPEA ETIQUETA → CAMPO (no uses el campo equivocado): la etiqueta del portal manda. "tienda"/"sucursal"/"no. de tienda"/"sucursal no." → store/sucursal (NUNCA merchant). "referencia"/"información de tu ticket"/"folio"/"no. de ticket"/"ticket" → el campo del ticket que corresponda (referencia/folio/ticketNumber). RFC del receptor → rfc (profile). Fecha/hora/total → purchaseDate/purchaseTime/total. Revisa el receiptText del ticket para ver cómo se llama impreso y mapea con sentido.`,
 
-  waf: `WAF vs BLOQUEO: un desafío que UNA PERSONA podría pasar en la sesión en vivo (Cloudflare Turnstile, "verifying you are human", "no soy un robot", reCAPTCHA/hCaptcha, una verificación anti-bot) → human_captcha (paso humano). Un bloqueo DURO (HTTP 403 / "access denied" / login que no tienes / error del portal / "no disponible") → wall. No confundas un WAF con un muro.`,
+  waf: `WAF vs BLOQUEO: un desafío que UNA PERSONA podría pasar en la sesión en vivo (Cloudflare Turnstile, "verifying you are human", una verificación anti-bot) → human_gate type="bot_check" (paso humano). Un login/cuenta que no tienes → human_gate type="login" (NO wall). Un campo que no puedes llenar → human_gate type="manual_field" con el valor. Un CAPTCHA → human_gate type="captcha" (alias human_captcha). Un bloqueo DURO (HTTP 403 / "access denied" / error del portal / "no disponible") → wall. No confundas un WAF con un muro.`,
 };
 
 /** Devuelve las reglas como bloque de texto para el system prompt. */

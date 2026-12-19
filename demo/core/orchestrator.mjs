@@ -201,6 +201,7 @@ export class Orchestrator {
       this._ev(job, "ensayo", `Ensayo (ruta A, sin Sonnet): ${out.status} — ${out.message || ""}`);
 
       if (out.status === "needs_captcha") return this._afterPhase(job, out, { mode: "rehearse" });
+      if (out.status === "needs_human") return this._afterPhase(job, out, { mode: "rehearse" });
       if (out.status === "ready") return this._afterPhase(job, out, { mode: "rehearse" });
 
       // FALLÓ la receta conocida → degradar y escalar a Sonnet.
@@ -258,6 +259,14 @@ export class Orchestrator {
       this._ev(job, "captcha", `CAPTCHA en el envío: la persona lo resuelve en la sesión en vivo (${out.liveUrl || "sin enlace"}). No se emitió nada.`);
       return this.publicJob(job);
     }
+    if (out.status === "needs_human") {
+      // El envío quedó en una puerta humana ANTES del clic final (no se emitió nada).
+      job.state = "needs_human"; job.mode = "submit";
+      job.gate = { type: out.gateType || "captcha", message: out.gateMessage || out.message || "", value: out.gateValue ?? null, selector: out.gateSelector ?? null, liveUrl: out.liveUrl || null, expiresAt: out.expiresAt || null, stepIndex: out.stepIndex };
+      job.pausedStepIndex = out.stepIndex;
+      this._ev(job, "puerta", `${gateLabel(out.gateType || "captcha")} en el envío: la persona lo resuelve en la sesión en vivo (${out.liveUrl || "sin enlace"}). No se emitió nada.`);
+      return this.publicJob(job);
+    }
     if (out.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", `Solicitud enviada. El portal confirmó: ${out.message}`); }
     else if (out.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
     else { job.state = "detenida"; this._ev(job, "envio", `Envío detenido: ${out.status} — ${out.message}`); }
@@ -305,6 +314,16 @@ export class Orchestrator {
       // Conservar el log de lo que el ejecutor hizo ANTES de pausar (el UI lo muestra).
       job.rehearsal = { ...(job.rehearsal || {}), status: out.status, message: out.message, log: out.log || [], url: out.url || null, mismatches: out.mismatches || [] };
       this._ev(job, "captcha", `CAPTCHA: pausa humana. La persona lo resuelve en la sesión en vivo (${out.liveUrl || "sin enlace"}); después "Ya lo resolví" reanuda la MISMA sesión en el paso ${out.stepIndex + 1}. No se emitió nada.`);
+      return this.publicJob(job);
+    }
+    if (out.status === "needs_human") {
+      job.state = "needs_human"; job.mode = mode;
+      job.gate = { type: out.gateType || "captcha", message: out.gateMessage || out.message || "", value: out.gateValue ?? null, selector: out.gateSelector ?? null, liveUrl: out.liveUrl || null, expiresAt: out.expiresAt || null, stepIndex: out.stepIndex };
+      job.pausedStepIndex = out.stepIndex;
+      job.captcha = null;
+      // Conservar el log de lo que el ejecutor hizo ANTES de pausar (el UI lo muestra).
+      job.rehearsal = { ...(job.rehearsal || {}), status: out.status, message: out.message, log: out.log || [], url: out.url || null, mismatches: out.mismatches || [] };
+      this._ev(job, "puerta", `${gateLabel(out.gateType || "captcha")}: pausa humana. La persona lo resuelve en la sesión en vivo (${out.liveUrl || "sin enlace"}); después "Ya lo hice" reanuda la MISMA sesión en el paso ${out.stepIndex + 1}. No se emitió nada.`);
       return this.publicJob(job);
     }
     job.captcha = null;
@@ -356,21 +375,23 @@ export class Orchestrator {
   }
 
   /**
-   * La persona dice "Ya lo resolví". Reanuda la MISMA sesión desde el paso SIGUIENTE al
-   * human_captcha que pausó, y sigue el ensayo o el envío según `job.mode`.
+   * La persona dice "ya lo hice". Reanuda la MISMA sesión desde el paso SIGUIENTE a la puerta
+   * humana que pausó (captcha | login | bot_check | manual_field), para CUALQUIER tipo de puerta.
+   * Sigue el ensayo o el envío según `job.mode`.
    */
-  async resumeCaptcha(jobId, { by = "persona" } = {}) {
+  async resumeHuman(jobId, { by = "persona" } = {}) {
     const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
-    if (job.state !== "needs_captcha") throw new Error("Este trabajo no está esperando un CAPTCHA.");
+    if (job.state !== "needs_human" && job.state !== "needs_captcha") throw new Error("Este trabajo no está esperando una puerta humana.");
     if (!job.session) throw new Error("La sesión en vivo se perdió; hay que re-ensayar desde cero.");
     const recipe = this.store.get(job.recipeId);
     const start = (job.pausedStepIndex ?? -1) + 1;
-    this._ev(job, "captcha", `${by} dijo "ya lo resolví". Reanudando la misma sesión en el paso ${start + 1}/${recipe.steps.length} (${job.mode}).`);
-    job.captcha = null; job.state = job.mode === "submit" ? "enviando" : "ensayando";
+    const type = job.gate?.type || (job.state === "needs_captcha" ? "captcha" : "login");
+    this._ev(job, "puerta", `${by} dijo "ya lo hice" (${gateLabel(type)}). Reanudando la misma sesión en el paso ${start + 1}/${recipe.steps.length} (${job.mode}).`);
+    job.gate = null; job.captcha = null; job.state = job.mode === "submit" ? "enviando" : "ensayando";
 
-    // ¿La receta era PARCIAL (el human_captcha era el último paso real; sólo queda el `result`)?
+    // ¿La receta era PARCIAL (la puerta era el último paso real; sólo queda el `result`)?
     // Entonces no hay "lo de después" en la receta: hay que APRENDERLO sobre la página actual de
-    // la sesión (la persona acaba de resolver el CAPTCHA). No ejecutamos el `result` (daría un
+    // la sesión (la persona acaba de pasar la puerta). No ejecutamos el `result` (daría un
     // "incierto" falso, porque aún no hay clic final ni señal de éxito).
     const remaining = recipe.steps.slice(start);
     const partialRecipe = remaining.every(s => s.op === "result");
@@ -378,7 +399,7 @@ export class Orchestrator {
     if (partialRecipe) {
       out = { status: "ready", finalAttempted: false, mismatches: [], log: [], url: null };
       try { out.url = await job.session.evaluate("location.href"); } catch {}
-      this._ev(job, "captcha", `Receta parcial: el CAPTCHA era el último paso. La sesión quedó en ${out.url || "(url desconocida)"}; aprendiendo lo que sigue.`);
+      this._ev(job, "puerta", `Receta parcial: la puerta era el último paso. La sesión quedó en ${out.url || "(url desconocida)"}; aprendiendo lo que sigue.`);
     } else {
       out = await this._runPhase(job, { recipe, mode: job.mode, startIndex: start });
     }
@@ -386,6 +407,7 @@ export class Orchestrator {
     if (job.mode === "submit") {
       job.submission = out;
       if (out.status === "needs_captcha") return this._afterPhase(job, out, { mode: "submit" });
+      if (out.status === "needs_human") return this._afterPhase(job, out, { mode: "submit" });
       if (out.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", `Solicitud enviada. El portal confirmó: ${out.message}`); }
       else if (out.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
       else { job.state = "detenida"; this._ev(job, "envio", `Envío detenido: ${out.status} — ${out.message}`); }
@@ -396,14 +418,15 @@ export class Orchestrator {
     // ensayo
     job.rehearsal = out;
     if (out.status === "needs_captcha") return this._afterPhase(job, out, { mode: "rehearse" });
+    if (out.status === "needs_human") return this._afterPhase(job, out, { mode: "rehearse" });
 
-    // TRAS EL CAPTCHA: aprender lo que sigue (extender la receta) si aún no tenía `final`.
-    // Se descubre en la MISMA sesión viva: la persona ACABA de resolver el CAPTCHA ahí, así que
-    // esta pestaña trae el estado (cookie/página) ya pasada — un navegador nuevo volvería a pedirlo.
+    // TRAS LA PUERTA: aprender lo que sigue (extender la receta) si aún no tenía `final`.
+    // Se descubre en la MISMA sesión viva: la persona ACABA de pasar la puerta ahí, así que
+    // esta pestaña trae el estado (cookie/página) ya pasada — un navegador nuevo volvería a pedirla.
     let currentRecipe = recipe;
     const hasFinal = currentRecipe.steps.some(s => s.op === "final");
     if (!hasFinal && out.url) {
-      this._ev(job, "captcha", `Tras el CAPTCHA la sesión quedó en ${out.url}. Descubriendo (solo lectura) para completar la receta.`);
+      this._ev(job, "puerta", `Tras la puerta la sesión quedó en ${out.url}. Descubriendo (solo lectura) para completar la receta.`);
       try {
         const port = job.session ? createSessionDiscovery(job.session) : createBrowserlessRealPort({ token: this._envFor(job).BROWSERLESS_TOKEN, env: this._envFor(job) });
         const disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: out.url, ticket: job.ticket, profile: job.profile, env: this._envFor(job), model: this.env.ANTHROPIC_EXPLORE_MODEL });
@@ -411,20 +434,27 @@ export class Orchestrator {
         if (disc.recipe && disc.recipe.steps.some(s => s.op !== "goto")) {
           const extended = extendRecipe(currentRecipe, disc.recipe, out.url);
           const v = validateRecipe(extended);
-          if (v.ok) { this.store.put(extended); currentRecipe = this.store.get(currentRecipe.id); this._ev(job, "exploracion", `Receta extendida tras el CAPTCHA (${extended.steps.length} pasos).`); }
+          if (v.ok) { this.store.put(extended); currentRecipe = this.store.get(currentRecipe.id); this._ev(job, "exploracion", `Receta extendida tras la puerta (${extended.steps.length} pasos).`); }
           else this._ev(job, "exploracion", `Extensión inválida: ${v.errors.join("; ")}`);
-        } else this._ev(job, "exploracion", `No se pudo extender tras el CAPTCHA: ${disc.notes || "sin propuesta"}`);
-      } catch (e) { this._ev(job, "exploracion", `Extensión tras CAPTCHA falló: ${e.message}`); }
+        } else this._ev(job, "exploracion", `No se pudo extender tras la puerta: ${disc.notes || "sin propuesta"}`);
+      } catch (e) { this._ev(job, "exploracion", `Extensión tras puerta falló: ${e.message}`); }
     }
 
     const clean = out.status === "ready" && (out.mismatches || []).length === 0;
     const updated = recordRehearsal(currentRecipe, { clean, at: nowIso() });
     this.store.put(updated);
     job.state = "ensayada";
-    this._ev(job, "ensayo", clean ? "Ensayo real limpio tras el CAPTCHA." : `Ensayo real: ${out.status} — ${out.message || ""}`);
+    this._ev(job, "ensayo", clean ? "Ensayo real limpio tras la puerta." : `Ensayo real: ${out.status} — ${out.message || ""}`);
     job.promotion = promotionStatus(updated, this.env);
     await this._closeSession(job);
     return this.publicJob(job);
+  }
+
+  /** Alias histórico: la persona dice "ya lo resolví" tras un CAPTCHA. Delega en resumeHuman. */
+  async resumeCaptcha(jobId, { by = "persona" } = {}) {
+    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
+    if (job.state !== "needs_captcha") throw new Error("Este trabajo no está esperando un CAPTCHA.");
+    return this.resumeHuman(jobId, { by });
   }
 
   async _run(job) {
@@ -658,6 +688,10 @@ function appendJsonl(file, obj) {
     mkdirSync(dirname(file), { recursive: true });
     appendFileSync(file, JSON.stringify(obj) + "\n");
   } catch { /* el log nunca debe tumbar el trabajo */ }
+}
+
+function gateLabel(type) {
+  return { captcha: "CAPTCHA", login: "Login", bot_check: "Verificación anti-bot", manual_field: "Campo manual" }[type] || "Puerta humana";
 }
 
 function stepKeys(s) {

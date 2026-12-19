@@ -5,7 +5,7 @@ import { decideSchema as kitDecideSchema, recipeSchema as kitRecipeSchema, explo
 import { selectOptionScript } from "./explorer-kit/widgets.mjs";
 import { isTrueBlock } from "./explorer-kit/rules.mjs";
 import { detectCaptchaKind } from "./explorer-kit/captcha.mjs";
-import { dedupRecipeSteps } from "./engine.mjs";
+import { dedupRecipeSteps, isHumanGateStep, HUMAN_GATE_TYPES, defaultGateMessage } from "./engine.mjs";
 import { validateGotoUrl, actionKey, compactPageLine, compactOutbound, isNonPageResource, isDeadEndUrl } from "./explorer-kit/loop-guard.mjs";
 
 /** Nombre de campo/placeholder válido (sin llaves). Rechaza valores literales tipo "01-Dec-26". */
@@ -34,6 +34,50 @@ export function normalizeCaptchaAction(a) {
 }
 
 /**
+ * Normaliza una acción de PUERTA HUMANA (human_gate) del explorador. Valida/defaultea el tipo,
+ * conserva el mensaje y (para manual_field) el valor exacto a escribir. Las variantes de CAPTCHA
+ * (op:"captcha" / op:"human_captcha") siguen normalizándose a human_captcha vía normalizeCaptchaAction.
+ */
+export function normalizeHumanGateAction(a) {
+  if (!a || typeof a !== "object") return a;
+  if (a.op === "human_gate") {
+    const type = HUMAN_GATE_TYPES.includes(a.type) ? a.type : "captcha";
+    return {
+      op: "human_gate",
+      sourceOp: a.op,
+      type,
+      message: String(a.message || a.text || a.reason || "").trim() || defaultGateMessage(type),
+      value: a.value != null ? String(a.value) : "",
+      selector: a.selector || "",
+      text: a.text || "",
+      url: a.url || "",
+    };
+  }
+  return normalizeCaptchaAction(a);
+}
+
+/**
+ * CLASIFICA una puerta humana NO-captcha a partir de la razón del muro y/o el estado de la página.
+ * Devuelve { type, message } para login / bot_check / manual_field, o null si no es una puerta
+ * (entonces puede ser un muro duro: HTTP 403 / error / portal caído, o un CAPTCHA que se maneja aparte).
+ * Un CAPTCHA NO se clasifica aquí: lo hace detectCaptchaKind.
+ */
+export function detectHumanGate({ state, reason } = {}) {
+  const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const t = norm(String(reason || "") + " " + String(state?.text || "") + " " + (state?.frames || []).join(" "));
+  if (/verify(ing)? you (are|'re|r) human|verificando que (no )?es (un robot|humano)|verifica que eres humano|checking your browser|just a moment|bot.?check|cf-turnstile|challenges\.cloudflare\.com|anti.?bot/i.test(t)) {
+    return { type: "bot_check", message: "Pasa la verificación «eres humano» del portal en la sesión en vivo." };
+  }
+  if (/login|log in|sign in|inicia(r)? sesi[oó]n|acceder|contrase[nñ]a|password|credencial|cuenta|mfa|2fa|autentic/i.test(t)) {
+    return { type: "login", message: "Inicia sesión en el portal con tus credenciales en la sesión en vivo." };
+  }
+  if (/no (puedo|pude|puede|se puede) (leer|llenar|rellenar)|campo (ilegible|de solo lectura|no se llena)|readonly|solo lectura|did not register|no (acepta|registra) el (dato|valor)/i.test(t)) {
+    return { type: "manual_field", message: "Escribe en el campo el valor que la máquina no pudo llenar." };
+  }
+  return null;
+}
+
+/**
  * Deriva PISTAS del CAPTCHA a partir del estado observado de la página (sin IA, sin portal concreto):
  *  - input: selector del campo del código        (por placeholder/aria/id/name que diga código/captcha)
  *  - image: selector de la imagen del captcha    (por alt/src/cls que diga captcha; o el <img> más probable)
@@ -57,6 +101,7 @@ export function inferCaptchaHint(state) {
 function buildTakenSteps(taken) {
   return (taken || []).map(a => {
     const sel = a.selector || "", txt = a.text || "";
+    if (a.op === "human_gate") return { op: "human_gate", type: HUMAN_GATE_TYPES.includes(a.type) ? a.type : "captcha", message: String(a.message || ""), value: String(a.value || ""), selector: sel, text: txt, valueOrLabel: String(a.value || "") };
     if (a.op === "human_captcha") return { op: "human_captcha", selector: sel, text: txt, valueOrLabel: String(a.value || ""), until: txt ? { text: txt } : undefined };
     if (a.op === "click" && !sel.trim() && txt.trim()) return { op: "clickText", selector: "", text: txt, valueOrLabel: "" };
     if (a.op === "clickText" && !txt.trim() && sel.trim()) return { op: "click", selector: sel, text: "", valueOrLabel: "" };
@@ -65,7 +110,7 @@ function buildTakenSteps(taken) {
     if (a.op === "goto") return { op: "goto", selector: sel, text: "", valueOrLabel: "", url: a.url || "" };
     return { op: a.op, selector: sel, text: txt, valueOrLabel: "" };
   }).filter(s => {
-    if (s.op === "human_captcha") return true;
+    if (s.op === "human_captcha" || s.op === "human_gate") return true;
     if (s.op === "goto") return Boolean(s.url && /^https?:/.test(s.url));
     if (s.op === "click" || s.op === "fill" || s.op === "selectOption") return Boolean(s.selector && s.selector.trim());
     if (s.op === "clickText") return Boolean(s.text && s.text.trim());
@@ -286,7 +331,7 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
   const run = runSession || (nav && nav.run); // por compatibilidad
   const visited = []; const taken = []; // pasos que el modelo ejecutó (se vuelven la receta)
   let current = await nav.state(entryUrl); visited.push(current.url);
-  let llmCalls = 0, navUsed = 0, noActionStreak = 0, captchaMarked = false, noProgressStreak = 0;
+  let llmCalls = 0, navUsed = 0, noActionStreak = 0, captchaMarked = false, gateMarked = false, noProgressStreak = 0;
   // Acumula el uso de tokens a lo largo de los turnos (contabilidad de costos, igual que explorePortalReal).
   const usage = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
   const addUsage = (u) => { if (!u) return; for (const k of Object.keys(usage)) usage[k] += Number(u[k]) || 0; };
@@ -360,6 +405,24 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
       return { recipe, path: visited, steps: taken, model: raw.model || mk, notes: d.reason, usage };
     }
     if (d.decision === "wall") {
+      // PUERTA HUMANA (login / bot_check / manual_field): NO es un muro. Se le pide al modelo que la
+      // marque con una acción op:"human_gate" (type + message + value). Si insiste en wall, igual
+      // CERRAMOS con una receta parcial que pausa en esa puerta, en vez de mandar el caso a revisión.
+      const gate = detectHumanGate({ state: current, reason: d.reason });
+      if (gate && !gateMarked) {
+        gateMarked = true;
+        messages.push({ role: "user", content: `Eso NO es un muro, es una PUERTA HUMANA (${gate.type}). NO uses wall. Tu próxima respuesta debe ser decision="continue" con una acción {op:"human_gate", type:"${gate.type}", message:"${gate.message}", value:"<valor exacto a escribir o ''>", selector:"<campo o ''>"}. El motor pausará ahí para que la persona lo haga en la sesión en vivo y después reanudará la MISMA sesión.` });
+        continue;
+      }
+      if (gate && gateMarked) {
+        // El modelo insiste en wall pese a la puerta humana: cerramos con receta parcial + human_gate.
+        const host = new URL(current.url).hostname.toLowerCase().replace(/^www\\./, "");
+        const { isClientIdentity } = await import("./engine.mjs");
+        const takenSteps = buildTakenSteps(taken);
+        const steps = [...takenSteps, { op: "human_gate", type: gate.type, message: gate.message, value: gate.value || "" }];
+        const recipe = finalizeRecipeFromProposal({ ...(d.recipe || {}), name: (d.recipe && d.recipe.name) || `Portal ${host} (explorado, pausa en ${gate.type})`, steps }, host, entryUrl, ticket, isClientIdentity, visited);
+        return { recipe, path: visited, steps: taken, model: raw.model || mk, notes: `Receta parcial: puerta humana (${gate.type}) inferida de la página; se aprenderá el resto al reanudar.`, usage };
+      }
       // CAPTCHA ES UN PASO HUMANO, NO UN MURO. Si la página tiene un CAPTCHA y el modelo se
       // detuvo en "wall", se le pide (bounded) que lo marque con una acción op:"human_captcha".
       // Si insiste en wall, igual CERRAMOS con una receta parcial que pausa en el CAPTCHA
@@ -395,7 +458,7 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
 
     // continue: ejecutar las acciones en UNA sesión (llenar/click para revelar la siguiente pantalla)
     if (navUsed >= maxNav) return { recipe: null, path: visited, steps: taken, model: mk, notes: `Se agotaron las navegaciones (${maxNav}).`, wall: "max_nav", partial: visited.length > 1, usage };
-    const acts = (d.actions || []).filter(a => a && a.op).map(normalizeCaptchaAction);
+    const acts = (d.actions || []).filter(a => a && a.op).map(normalizeHumanGateAction);
     if (!acts.length) {
       // Pide acciones concretas (bounded) en vez de rendirse de inmediato.
       noActionStreak = (typeof noActionStreak === "number" ? noActionStreak : 0) + 1;
@@ -447,6 +510,7 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
     // guardar las acciones como pasos de la receta (con placeholders tal cual)
     for (const a of acts) taken.push(a);
     if (acts.some(a => a.op === "human_captcha")) captchaMarked = true;
+    if (acts.some(a => a.op === "human_gate")) gateMarked = true;
     const known = { ...(ticket || {}), ...(profile || {}) };
 
     // CAPTCHA = PASO HUMANO: si el explorador marca un human_captcha, el navegador NO puede
@@ -457,12 +521,17 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
     // pantallas posteriores (igual que la extensión de página 2).
     // NO pedimos al modelo que "describa la pantalla siguiente": no la puede ver (está en la
     // página del CAPTCHA) y acabaría dando clics en bucle sobre "Continuar" -> muro.
-    if (acts.some(a => a.op === "human_captcha")) {
+    const gateActs = acts.filter(a => a.op === "human_captcha" || a.op === "human_gate");
+    if (gateActs.length) {
       const host = new URL(current.url).hostname.toLowerCase().replace(/^www\./, "");
       const { isClientIdentity } = await import("./engine.mjs");
       const takenSteps = buildTakenSteps(taken);
-      const recipe = finalizeRecipeFromProposal({ ...(d.recipe || {}), name: (d.recipe && d.recipe.name) || `Portal ${host} (explorado, pausa en CAPTCHA)`, steps: takenSteps }, host, entryUrl, ticket, isClientIdentity, visited);
-      return { recipe, path: visited, steps: taken, model: raw.model || mk, notes: `Receta parcial: pausa humana (CAPTCHA) en el paso ${takenSteps.findIndex(s => s.op === "human_captcha") + 1}. Se aprenderá el resto al reanudar.`, usage };
+      const firstGate = gateActs[0];
+      const gateType = firstGate.op === "human_gate" ? (firstGate.type || "captcha") : "captcha";
+      const gateName = { captcha: "CAPTCHA", login: "login", bot_check: "verificación anti-bot", manual_field: "campo manual" }[gateType] || "puerta humana";
+      const recipe = finalizeRecipeFromProposal({ ...(d.recipe || {}), name: (d.recipe && d.recipe.name) || `Portal ${host} (explorado, pausa en ${gateName})`, steps: takenSteps }, host, entryUrl, ticket, isClientIdentity, visited);
+      const gateStepIdx = takenSteps.findIndex(s => s.op === "human_captcha" || s.op === "human_gate");
+      return { recipe, path: visited, steps: taken, model: raw.model || mk, notes: `Receta parcial: pausa humana (${gateType}) en el paso ${gateStepIdx + 1}. Se aprenderá el resto al reanudar.`, usage };
     }
 
     const prevUrl = current.url;
@@ -639,7 +708,7 @@ export function finalizeRecipeFromProposal(proposed, host, entryUrl, ticket, isC
   // dedup por control + exactamente un `final` (el motor conserva el último).
   const steps = dedupRecipeSteps([{ op: "goto", url: entryUrl }, ...extraGotos, ...mapped, { op: "result", timeoutMs: 6000 }]);
   const hasFinal = steps.some(s => s.op === "final");
-  const hasPause = steps.some(s => s.op === "human_captcha");
+  const hasPause = steps.some(isHumanGateStep);
 
   return {
     id: host || "portal", version: 1, status: "draft",
@@ -664,6 +733,8 @@ function mapProposalStep(s) {
   switch (s.op) {
     case "goto": return { op: "goto", url: s.url };
     case "final": return { op: "final", selector: s.selector || "", text: s.text || "" };
+    case "human_gate":
+      return { op: "human_gate", type: HUMAN_GATE_TYPES.includes(s.type) ? s.type : "captcha", message: String(s.message || "").trim(), value: String(s.value ?? s.valueOrLabel ?? ""), selector: s.selector || undefined, until: s.until || undefined };
     case "human_captcha": case "captcha":
       return { op: "human_captcha", until: s.until || (s.text ? { text: s.text } : undefined), input: s.selector || undefined, image: s.valueOrLabel ?? s.value ?? undefined, submit: s.submit || undefined };
     case "clickText": return { op: "clickText", text: s.text };
@@ -792,7 +863,7 @@ export function createBrowserlessRealPort({ token, env, baseUrl = "https://produ
     // CAPTCHA = PASO HUMANO: en descubrimiento NO se intenta resolver. Una acción `human_captcha`
     // solo se REGISTRA como marca en los pasos (el motor pausará ahí en el ensayo). No se ejecuta.
     const captchaMarked = (actions || []).some(a => a && (a.op === "human_captcha" || a.op === "captcha"));
-    const ops = (actions || []).filter(a => a && a.op && a.op !== "captcha" && a.op !== "human_captcha").map(a => a.op === "fill" ? { op: "fill", selector: a.selector, value: interp(a.value) } : a.op === "selectOption" ? { op: "selectOption", selector: a.selector, value: interp(a.value) } : a.op === "clickText" ? { op: "clickText", text: a.text } : a.op === "click" ? { op: "click", selector: a.selector } : a.op === "goto" ? { op: "goto", url: a.url } : a);
+    const ops = (actions || []).filter(a => a && a.op && a.op !== "captcha" && a.op !== "human_captcha" && a.op !== "human_gate").map(a => a.op === "fill" ? { op: "fill", selector: a.selector, value: interp(a.value) } : a.op === "selectOption" ? { op: "selectOption", selector: a.selector, value: interp(a.value) } : a.op === "clickText" ? { op: "clickText", text: a.text } : a.op === "click" ? { op: "click", selector: a.selector } : a.op === "goto" ? { op: "goto", url: a.url } : a);
     const res = await fn(`export default async ({ page }) => {
       ${selectOptionScript()}
       const ops = ${JSON.stringify(ops)}; const startUrl = ${JSON.stringify(startUrl)};
@@ -878,7 +949,7 @@ export function createSessionDiscovery(session) {
   async function runSession(_startUrl, actions, known) {
     const log = [];
     const checks = [];
-    const ops = (actions || []).filter(a => a && a.op && a.op !== "captcha" && a.op !== "human_captcha");
+    const ops = (actions || []).filter(a => a && a.op && a.op !== "captcha" && a.op !== "human_captcha" && a.op !== "human_gate");
     for (const op of ops) {
       try {
         if (op.op === "goto") { await session.navigate(op.url); log.push("goto " + op.url); checks.push({ op: "goto", url: op.url }); continue; }
