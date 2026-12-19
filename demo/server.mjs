@@ -22,7 +22,7 @@ const env = {
   DISCOVERY_MAX_NAV: process.env.DISCOVERY_MAX_NAV,
   RECIPES_FILE: process.env.RECIPES_FILE || join(__dirname, "..", ".recipes.json"),
 };
-const orch = new Orchestrator({ env });
+const orch = new Orchestrator({ env, logFile: join(__dirname, "..", "runs", "jobs.jsonl") });
 
 const PROFILE = { rfc: "XAXX010101000", legalName: "PERSONA DE PRUEBA", postalCode: "01000", taxRegime: "626", email: "persona@example.invalid" };
 

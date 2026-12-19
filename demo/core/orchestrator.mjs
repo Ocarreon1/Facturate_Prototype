@@ -12,10 +12,13 @@ import { BrowserlessSession } from "./browserless-session.mjs";
 import { validateRecipe, promotionStatus, recordRehearsal, recordApproval, demoteOnFailure, digestRecipe, mode, checkDeadline } from "./engine.mjs";
 import { createSimulatedPortal } from "./browser-port.mjs";
 import { createGenericPortal } from "./generic-portal.mjs";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 
 export class Orchestrator {
-  constructor({ env = {}, portalFactory } = {}) {
+  constructor({ env = {}, portalFactory, logFile } = {}) {
     this.env = env;
+    this.logFile = logFile || null;
     // Si no se inyecta fábrica, se elige el portal simulado según el comercio.
     this.portalFactory = portalFactory || ((opts = {}) => (opts.kind === "generic" ? createGenericPortal(opts) : createSimulatedPortal(opts)));
     this.store = new RecipeStore({ file: env.RECIPES_FILE || undefined }).seed([demoSeed()]);
@@ -638,11 +641,24 @@ export class Orchestrator {
     return this.publicJob(job);
   }
 
-  _ev(job, stage, message) { this.events.push({ at: nowIso(), jobId: job.id, stage, message }); }
+  _ev(job, stage, message) {
+    const e = { at: nowIso(), jobId: job.id, stage, message };
+    this.events.push(e);
+    if (this.logFile) appendJsonl(this.logFile, e);
+    console.log(`[facturate] ${e.jobId} ${stage}: ${message}`);
+  }
 }
 
 function rid() { return "job_" + Math.random().toString(36).slice(2, 10); }
 function nowIso() { return new Date().toISOString(); }
+
+/** Traza durable de intentos: una línea JSON por evento (best-effort; nunca rompe el flujo). */
+function appendJsonl(file, obj) {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, JSON.stringify(obj) + "\n");
+  } catch { /* el log nunca debe tumbar el trabajo */ }
+}
 
 function stepKeys(s) {
   if (!s) return [];
