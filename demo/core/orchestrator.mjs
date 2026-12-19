@@ -85,7 +85,7 @@ export class Orchestrator {
       const manual = detectManualChannel(read.fields);
       if (manual) { job.state = "canal_manual"; job.manual = manual; this._ev(job, "resolucion", manual.instructions); return this.publicJob(job); }
       if (!read.fields.portalUrl) { job.state = "necesita_datos"; this._ev(job, "resolucion", "El ticket no trae liga de facturación electrónica."); return this.publicJob(job); }
-      if (!this.env.BROWSERLESS_TOKEN) { job.state = "sin_navegador"; this._ev(job, "resolucion", "Falta BROWSERLESS_TOKEN."); return this.publicJob(job); }
+      if (!this._envFor(job).BROWSERLESS_TOKEN) { job.state = "sin_navegador"; this._ev(job, "resolucion", "Falta BROWSERLESS_TOKEN (escríbela en «Tu configuración» o en el entorno del servidor)."); return this.publicJob(job); }
 
       // ── ROUTER: ¿hace falta Sonnet? ──────────────────────────────────────────
       // 1) RESOLUCIÓN (sin IA, determinista): ¿hay receta conocida para este comercio?
