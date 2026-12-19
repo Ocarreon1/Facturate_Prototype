@@ -82,7 +82,7 @@ de lo que ves en la imagen si no está en el estado observado.`,
 
   converge: `CONVERGE (no repitas acciones): no repitas una acción que ya ejecutaste o que ya está en la receta (mismo campo/botón). Si ya llenaste un campo, no lo vuelvas a llenar. Avanza hacia la emisión; no buclees con "Buscar"/"Continuar" repetido.`,
 
-  stayOnForm: `NAVEGACIÓN: NUNCA navegues a un PDF/ayuda/encuesta/redes ni a un host distinto del portal de facturación; quédate en el formulario de facturación. Un enlace a un manual/PDF/encuesta/red social es un callejón sin salida.`,
+  stayOnForm: `NAVEGACIÓN: NUNCA navegues a un PDF/ayuda/encuesta/redes (un manual/encuesta/red social es un callejón sin salida). Un enlace de facturación legítimo PUEDE llevarte a OTRO dominio (el proveedor del portal): síguelo; el motor registrará el host. Quédate en el flujo de facturación; si una acción no avanza, no la repitas.`,
 
   noRepeat: `NO REPITAS: no repitas una acción que ya ejecutaste y NO avanzó la página (mismo botón/selector/enlace). Si algo no avanzó, cambia de enfoque o pasa al siguiente paso; no lo reintentes en bucle.`,
 

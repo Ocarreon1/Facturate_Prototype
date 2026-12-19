@@ -27,10 +27,14 @@ test("validateGotoUrl: rechaza dead-ends (help/faq/encuesta/opinion/aviso/redes)
   assert.equal(validateGotoUrl("https://facturacion.example.invalid/consulta", { allowedHosts: hosts }).ok, true);
 });
 
-test("validateGotoUrl: rechaza hosts fuera de allowedHosts (subdominio sí)", () => {
+test("validateGotoUrl: un salto a OTRO host de facturación SE PERMITE (y el subdominio también)", () => {
   const hosts = ["facturacion.example.invalid"];
-  assert.equal(validateGotoUrl("https://otro-sitio.mx/factura", { allowedHosts: hosts }).ok, false);
+  assert.equal(validateGotoUrl("https://otro-sitio.mx/factura", { allowedHosts: hosts }).ok, true, "billing cross-domain permitido");
   assert.equal(validateGotoUrl("https://sub.facturacion.example.invalid/", { allowedHosts: hosts }).ok, true);
+  // lo que SÍ se sigue rechazando es el dead-end/recurso (no el host):
+  assert.equal(validateGotoUrl("https://otro-sitio.mx/manual.pdf", { allowedHosts: hosts }).ok, false, ".pdf sigue rechazado");
+  assert.equal(validateGotoUrl("https://otro-sitio.mx/help", { allowedHosts: hosts }).ok, false, "help sigue rechazado");
+  assert.equal(validateGotoUrl("https://otro-sitio.mx/survey", { allowedHosts: hosts }).ok, false, "survey sigue rechazado");
 });
 
 test("helpers aislados: isNonPageResource / isDeadEndUrl / isAllowedHost", () => {

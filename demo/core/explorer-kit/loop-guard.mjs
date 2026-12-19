@@ -40,7 +40,13 @@ export function isAllowedHost(url, allowedHosts) {
   } catch { return false; }
 }
 
-/** Valida un `goto` del explorador. Devuelve { ok, reason }. */
+/**
+ * Valida un `goto` del explorador. Devuelve { ok, reason }.
+ * SOLO rechaza recursos no-página (.pdf/.docx/.png…) y enlaces sin salida (ayuda/encuesta/redes).
+ * Un salto a OTRO host (facturación en un dominio del proveedor) es LEGÍTIMO y NO se bloquea aquí:
+ * el aislamiento por dominio era la herramienta equivocada; el deambular lo frena no-progress + dedup.
+ * `allowedHosts` se conserva en la firma por compatibilidad, pero ya no se usa para rechazar.
+ */
 export function validateGotoUrl(url, { allowedHosts = [] } = {}) {
   const s = String(url || "").trim();
   if (!s) return { ok: false, reason: "URL vacía" };
@@ -49,7 +55,6 @@ export function validateGotoUrl(url, { allowedHosts = [] } = {}) {
   if (!/^https?:$/.test(parsed.protocol)) return { ok: false, reason: "protocolo no navegable" };
   if (isNonPageResource(s)) return { ok: false, reason: "recurso no-página" };
   if (isDeadEndUrl(s)) return { ok: false, reason: "enlace sin salida (ayuda/encuesta/redes)" };
-  if (!isAllowedHost(s, allowedHosts)) return { ok: false, reason: "fuera de allowedHosts" };
   return { ok: true, reason: "" };
 }
 

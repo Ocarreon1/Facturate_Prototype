@@ -296,13 +296,16 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
   const addAllowedHost = (u) => { try { const h = new URL(u).hostname.toLowerCase().replace(/^www\./, ""); if (h) allowedHosts.add(h); } catch {} };
   addAllowedHost(entryUrl);
 
-  // Dedup de acciones ejecutadas: key -> { count, advanced, failed }.
+  // Dedup de acciones ejecutadas: key -> { count, advanced, failed }. `advancedOf(a)` decide si ESA
+  // acción avanzó (un fill que registró, un clic que cambió la página); si no, se marca failed.
   const executed = new Map();
-  const recordExecuted = (acts, advanced) => {
+  const recordExecuted = (acts, advancedOf) => {
     for (const a of acts) {
       const k = actionKey(a); if (!k) continue;
       const rec = executed.get(k) || { count: 0, advanced: 0, failed: 0 };
-      rec.count++; if (advanced) rec.advanced++; else rec.failed++;
+      rec.count++;
+      const adv = typeof advancedOf === "function" ? Boolean(advancedOf(a)) : Boolean(advancedOf);
+      if (adv) rec.advanced++; else rec.failed++;
       executed.set(k, rec);
     }
   };
@@ -353,7 +356,7 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
       const takenSteps = buildTakenSteps(taken);
       const modelSteps = Array.isArray(d.recipe.steps) ? d.recipe.steps : [];
       const mergedSteps = mergeProposalSteps(takenSteps, modelSteps);
-      const recipe = finalizeRecipeFromProposal({ ...d.recipe, steps: mergedSteps }, host, entryUrl, ticket, isClientIdentity);
+      const recipe = finalizeRecipeFromProposal({ ...d.recipe, steps: mergedSteps }, host, entryUrl, ticket, isClientIdentity, visited);
       return { recipe, path: visited, steps: taken, model: raw.model || mk, notes: d.reason, usage };
     }
     if (d.decision === "wall") {
@@ -374,7 +377,7 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
         const takenSteps = buildTakenSteps(taken);
         const captchaHint = inferCaptchaHint(current);
         const steps = [...takenSteps, { op: "human_captcha", selector: captchaHint.input || "", text: captchaHint.afterText || "", valueOrLabel: captchaHint.image || "" }];
-        const recipe = finalizeRecipeFromProposal({ ...(d.recipe || {}), name: (d.recipe && d.recipe.name) || `Portal ${host} (explorado, pausa en CAPTCHA)`, steps }, host, entryUrl, ticket, isClientIdentity);
+        const recipe = finalizeRecipeFromProposal({ ...(d.recipe || {}), name: (d.recipe && d.recipe.name) || `Portal ${host} (explorado, pausa en CAPTCHA)`, steps }, host, entryUrl, ticket, isClientIdentity, visited);
         return { recipe, path: visited, steps: taken, model: raw.model || mk, notes: "Receta parcial: pausa humana (CAPTCHA) inferida de la página; se aprenderá el resto al reanudar.", usage };
       }
       // Calibración: un "wall" solo se acepta si la razón describe un BLOQUEO REAL (login/error).
@@ -405,8 +408,9 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
     noActionStreak = 0;
 
     // 1a) GUARDIA DE NAVEGACIÓN: valida TODO `goto` ANTES de ejecutarlo. Rechaza (y empuja de
-    //     vuelta) recursos no-página (.pdf/.docx/.png…), enlaces sin salida (help/faq/encuesta/
-    //     survey/opinion/aviso/redes) y URLs fuera de allowedHosts.
+    //     vuelta) recursos no-página (.pdf/.docx/.png…) y enlaces sin salida (help/faq/encuesta/
+    //     survey/opinion/aviso/redes). Un salto a OTRO host (facturación en dominio del proveedor)
+    //     ES legítimo: se ejecuta y se registra el host, no se bloquea.
     const rejectedGotos = [];
     for (const a of acts) {
       if (a.op !== "goto") continue;
@@ -418,7 +422,7 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
       console.log(`dead-end link refused: ${lines}`);
       noProgressStreak++;
       if (noProgressStreak >= noProgressLimit) return { recipe: null, path: visited, steps: taken, model: raw.model || mk, notes: "Sin progreso: el modelo insiste en navegar a enlaces dead-end/fuera de flujo.", wall: "no_progress", partial: visited.length > 1, usage };
-      messages.push({ role: "user", content: `RECHAZADO: intentaste navegar a un enlace no navegable (${lines}). NUNCA navegues a un PDF/ayuda/encuesta/redes ni fuera del host; quédate en el formulario de facturación. Devuelve decision="continue" con acciones del flujo, o "wall"/"give_up" si de verdad no hay.` });
+      messages.push({ role: "user", content: `RECHAZADO: intentaste navegar a un enlace no navegable (${lines}). NUNCA navegues a un PDF/ayuda/encuesta/redes; quédate en el formulario de facturación (un salto a otro dominio de facturación SÍ es válido). Devuelve decision="continue" con acciones del flujo, o "wall"/"give_up" si de verdad no hay.` });
       continue;
     }
 
@@ -457,7 +461,7 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
       const host = new URL(current.url).hostname.toLowerCase().replace(/^www\./, "");
       const { isClientIdentity } = await import("./engine.mjs");
       const takenSteps = buildTakenSteps(taken);
-      const recipe = finalizeRecipeFromProposal({ ...(d.recipe || {}), name: (d.recipe && d.recipe.name) || `Portal ${host} (explorado, pausa en CAPTCHA)`, steps: takenSteps }, host, entryUrl, ticket, isClientIdentity);
+      const recipe = finalizeRecipeFromProposal({ ...(d.recipe || {}), name: (d.recipe && d.recipe.name) || `Portal ${host} (explorado, pausa en CAPTCHA)`, steps: takenSteps }, host, entryUrl, ticket, isClientIdentity, visited);
       return { recipe, path: visited, steps: taken, model: raw.model || mk, notes: `Receta parcial: pausa humana (CAPTCHA) en el paso ${takenSteps.findIndex(s => s.op === "human_captcha") + 1}. Se aprenderá el resto al reanudar.`, usage };
     }
 
@@ -479,17 +483,54 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
       continue;
     }
 
-    // ¿avanzó la página? (URL nueva, campos nuevos o un fill/select que sí avanzó el formulario)
+    // 1e) VERIFICACIÓN (F2): cada acción se confirma ANTES de seguir.
+    //     - fill/selectOption: el valor debe REGISTRAR (read-back == lo que se quiso poner).
+    //     - click/clickText/goto: debe cambiar la página (URL nueva) o revelar campos nuevos.
+    //     Lo que NO se confirma NO cuenta como avance y se devuelve explícito (sin reintento ciego).
+    const checks = Array.isArray(next?.checks) ? next.checks : [];
+    const fillChecks = checks.filter(c => c && (c.op === "fill" || c.op === "selectOption"));
+    const hasFillChecks = fillChecks.length > 0;
     const didFill = acts.some(a => a.op === "fill" || a.op === "selectOption");
-    let advanced = false;
-    if (next && next.url && next.url !== prevUrl) {
-      advanced = true;
+
+    const urlChanged = Boolean(next && next.url && next.url !== prevUrl);
+    if (urlChanged) {
       if (!visited.includes(next.url)) visited.push(next.url);
       addAllowedHost(next.url);
     }
-    if (next && captureHints(next) > 0) advanced = true;
-    if (didFill) advanced = true;
-    recordExecuted(acts, advanced);
+    const newFields = next ? captureHints(next) : 0;
+
+    let advanced = urlChanged || newFields > 0;
+    const failedFills = [];
+    if (hasFillChecks) {
+      for (const c of fillChecks) {
+        if (c.registered === true || c.picked === true) advanced = true;
+        else failedFills.push(c);
+      }
+    } else if (didFill) {
+      advanced = true; // sin verificaciones (puerto viejo): el fill cuenta como avance
+    }
+
+    // Marca cada acción según su resultado real (un fill que no registró queda failed para el dedup).
+    recordExecuted(acts, (a) => {
+      if (a.op === "fill" || a.op === "selectOption") {
+        const c = fillChecks.find(cc => cc && (cc.selector || "") === (a.selector || "") && cc.op === a.op);
+        if (c) return c.registered === true || c.picked === true;
+      }
+      return advanced;
+    });
+
+    // Fill que NO registró: pushback explícito y NO se permite reintento ciego.
+    if (failedFills.length) {
+      const desc = failedFills.map(f => f.missing
+        ? `fill ${f.selector || "?"}: el campo no existe`
+        : `fill ${f.selector || "?"}: did NOT register (quedó ${JSON.stringify(f.kept)}, se esperaba ${JSON.stringify(f.intended)})`).join("; ");
+      console.log(`fill did not register: ${desc}`);
+      noProgressStreak++;
+      if (noProgressStreak >= noProgressLimit) return { recipe: null, path: visited, steps: taken, model: raw.model || mk, notes: "Sin progreso: los fills no registraron (el dato no se fijó en el campo).", wall: "no_progress", partial: visited.length > 1, usage };
+      if (next) current = next;
+      messages.push({ role: "user", content: `TU FILL NO REGISTRÓ: ${desc}. NO repitas el mismo fill a ciegas. Explica QUÉ lo bloquea (campo de solo lectura, combo/overlay que hay que abrir, CAPTCHA, dato con formato distinto) y propón otra jugada, o declara wall/human_captcha si de verdad no puedes.\n\nPágina actual:\n${stateText(current)}` });
+      continue;
+    }
 
     // 1c) NO-PROGRESS EARLY EXIT: M turnos sin URL nueva ni campos nuevos -> rendirse honesto.
     if (!advanced) {
@@ -497,7 +538,8 @@ export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, tick
       if (noProgressStreak >= noProgressLimit) {
         return { recipe: null, path: visited, steps: taken, model: raw.model || mk, notes: `Sin progreso durante ${noProgressStreak} turnos (sin URL nueva ni campos nuevos).`, wall: "no_progress", partial: visited.length > 1, usage };
       }
-      messages.push({ role: "user", content: `No hubo cambio de página ni nuevos campos tras tus acciones (log: ${JSON.stringify(next?.log || [])}). Observa: ${next?.text ? String(next.text).slice(0, 300) : "(sin texto)"}. Ajusta o, si ya viste todo, propose; si estás atascado, declara wall honesto.` });
+      const acted = acts.map(a => `${a.op} ${a.selector || a.text || a.url || ""}`).join(", ");
+      messages.push({ role: "user", content: `TUS ACCIONES NO CAMBIARON LA PÁGINA (URL sin cambio, sin campos nuevos): ${acted}. ${next?.log ? "Log: " + JSON.stringify(next.log) : ""} No repitas el mismo click a ciegas; observa y ajusta, o declara wall/give_up honesto.` });
       if (next) current = next;
       continue;
     }
@@ -564,15 +606,30 @@ function buildFields(proposed, isClientIdentity) {
 }
 
 /** Convierte la propuesta del explorador en una Recipe válida del motor (con dedup + normalización). */
-export function finalizeRecipeFromProposal(proposed, host, entryUrl, ticket, isClientIdentity) {
+export function finalizeRecipeFromProposal(proposed, host, entryUrl, ticket, isClientIdentity, visitedPath) {
   const p = proposed || {};
   const stepsIn = Array.isArray(p.steps) ? p.steps : [];
   // allowedHosts debe incluir el host de entrada Y todos los hosts/caminos visitados (p. ej.
-  // una sucursal redirige a otro dominio como parroquia.codemexico.mx).
+  // una sucursal redirige a otro dominio). F3(a): también cada salto de host del recorrido.
   const hosts = [host];
   const addHost = (u) => { try { const h = new URL(u).hostname.toLowerCase().replace(/^www\./, ""); if (h && !hosts.includes(h)) hosts.push(h); } catch {} };
   addHost(entryUrl);
   for (const s of stepsIn) if (s.op === "goto" && s.url) addHost(s.url);
+
+  // F3(a): la receta debe RE-EJECUTARSE aunque el modelo no capturara la navegación que reveló
+  // los campos (el salto de host ocurrió implícitamente vía un clickText). Se emite un `goto`
+  // explícito por cada transición de host observada en el recorrido (en orden). El primer URL es
+  // la entrada (ya cubierta por el `goto` inicial), así que se omite.
+  const extraGotos = [];
+  {
+    let prevHost = null;
+    for (const u of (visitedPath || [])) {
+      let h; try { h = new URL(u).hostname.toLowerCase().replace(/^www\./, ""); } catch { h = ""; }
+      if (!h || h === prevHost) continue;
+      if (prevHost !== null) { extraGotos.push({ op: "goto", url: u }); addHost(u); }
+      prevHost = h;
+    }
+  }
 
   // Mapea cada paso de la propuesta → paso del motor, normalizando valueOrLabel a {{placeholder}}
   // y DESCARTANDO fills con valores literales (p. ej. "01-Dec-26" no es un placeholder).
@@ -580,7 +637,7 @@ export function finalizeRecipeFromProposal(proposed, host, entryUrl, ticket, isC
   for (const s of stepsIn) { const step = mapProposalStep(s); if (step) mapped.push(step); }
 
   // dedup por control + exactamente un `final` (el motor conserva el último).
-  const steps = dedupRecipeSteps([{ op: "goto", url: entryUrl }, ...mapped, { op: "result", timeoutMs: 6000 }]);
+  const steps = dedupRecipeSteps([{ op: "goto", url: entryUrl }, ...extraGotos, ...mapped, { op: "result", timeoutMs: 6000 }]);
   const hasFinal = steps.some(s => s.op === "final");
   const hasPause = steps.some(s => s.op === "human_captcha");
 
@@ -820,32 +877,42 @@ export function createSessionDiscovery(session) {
 
   async function runSession(_startUrl, actions, known) {
     const log = [];
+    const checks = [];
     const ops = (actions || []).filter(a => a && a.op && a.op !== "captcha" && a.op !== "human_captcha");
     for (const op of ops) {
       try {
-        if (op.op === "goto") { await session.navigate(op.url); log.push("goto " + op.url); continue; }
+        if (op.op === "goto") { await session.navigate(op.url); log.push("goto " + op.url); checks.push({ op: "goto", url: op.url }); continue; }
         if (op.op === "fill") {
           const v = interp(op.value, known);
           // TECLAS REALES (Input.insertText): los widgets modernos ignoran e.value=+eventos sintéticos.
           const kept = await session.typeValue(op.selector, v).catch(() => null);
-          if (kept === null) { log.push("fill MISSING " + op.selector); continue; }
+          if (kept === null) { log.push("fill MISSING " + op.selector); checks.push({ op: "fill", selector: op.selector, registered: false, missing: true, kept: null, intended: v }); continue; }
           await new Promise(r => setTimeout(r, 250));
-          log.push("fill " + op.selector + " = " + v); continue;
+          const registered = String(kept).trim() === String(v).trim();
+          log.push(`fill ${op.selector} = ${registered ? v : kept}${registered ? "" : " (did NOT register)"}`);
+          checks.push({ op: "fill", selector: op.selector, registered, missing: false, kept, intended: v });
+          continue;
         }
         if (op.op === "clickText") {
           const c = await session.evaluate(`(()=>{ const sel="a,button,input[type=submit],input[type=button],[role=button],[class*=clickable],[onclick]"; const els=[...document.querySelectorAll(sel)].filter(e=>e.offsetParent&&(e.innerText||e.value||"").trim().toLowerCase().includes(${JSON.stringify(String(op.text).toLowerCase())})); els.sort((a,b)=>(a.innerText||"").length-(b.innerText||"").length); const e=els[0]; if(!e) return false; e.click(); return true; })()`).catch(() => false);
-          await new Promise(r => setTimeout(r, 2200)); log.push("clickText " + op.text + " -> " + c); continue;
+          await new Promise(r => setTimeout(r, 2200)); log.push("clickText " + op.text + " -> " + c);
+          checks.push({ op: "clickText", text: op.text, clicked: c });
+          continue;
         }
         if (op.op === "click") {
           const ok = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(op.selector)}); if(!e) return false; e.click(); return true;})()`).catch(() => false);
-          await new Promise(r => setTimeout(r, 2200)); log.push("click " + op.selector + " -> " + ok); continue;
+          await new Promise(r => setTimeout(r, 2200)); log.push("click " + op.selector + " -> " + ok);
+          checks.push({ op: "click", selector: op.selector, clicked: ok });
+          continue;
         }
         if (op.op === "selectOption") {
           const pickFn = SELECT_OPTION_EVAL.toString();
           const picked = await session.evaluate(`(async()=>{ const pickFn=${pickFn}; for(let a=0;a<3;a++){ const el=document.querySelector(${JSON.stringify(op.selector)}); if(el && el.tagName!=="SELECT"){ try{el.click();}catch{} await new Promise(r=>setTimeout(r,a===0?1100:1500)); } if(pickFn(${JSON.stringify(op.selector)}, ${JSON.stringify(interp(op.value, known))})) return true; await new Promise(r=>setTimeout(r,400)); } return false; })()`).catch(() => false);
-          log.push("selectOption " + op.selector + " -> " + op.value + " = " + picked); continue;
+          log.push("selectOption " + op.selector + " -> " + op.value + " = " + picked);
+          checks.push({ op: "selectOption", selector: op.selector, picked, value: interp(op.value, known) });
+          continue;
         }
-      } catch (e) { log.push("op-error " + op.op + ": " + String(e).slice(0, 80)); }
+      } catch (e) { log.push("op-error " + op.op + ": " + String(e).slice(0, 80)); checks.push({ op: op.op, error: String(e).slice(0, 80) }); }
     }
     await new Promise(r => setTimeout(r, 700));
     let state; try { state = JSON.parse(await session.evaluate(snapExpr)); } catch { state = { url: session._lastUrl || "", text: "", links: [], buttons: [], clickables: [], frames: [], inputs: 0, fieldHints: [] }; }
@@ -853,6 +920,7 @@ export function createSessionDiscovery(session) {
     const captchaMarked = (actions || []).some(a => a && (a.op === "human_captcha" || a.op === "captcha"));
     if (captchaMarked) log.push("human_captcha: paso humano marcado (no se resuelve)");
     state.log = log;
+    state.checks = checks;
     return state;
   }
   return { nav, runSession };

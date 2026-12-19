@@ -15,6 +15,21 @@ import { isCaptchaStep, checkDeadline } from "./engine.mjs";
 
 export { isCaptchaStep };
 
+/** hostname (sin www) de una URL, o "" si no es URL válida. */
+const hostOf = (u) => { try { return new URL(String(u || "")).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
+
+/**
+ * Mensaje de fallo cuando un selector no existe: si el host actual difiere del esperado (el del
+ * último `goto`), reporta el desajuste de host en vez de un "no existe el campo" pelado.
+ */
+function selectorMissMessage(selector, expectedHost, lastUrl) {
+  const actual = hostOf(lastUrl);
+  if (expectedHost && actual && actual !== expectedHost) {
+    return `No existe el campo ${selector} — el flujo nunca llegó a ${expectedHost} (estás en ${actual}); recipe step order may be wrong.`;
+  }
+  return `No existe el campo ${selector}`;
+}
+
 /**
  * Normaliza la receta a pasos serializables para el navegador. `{{campo}}` se interpola con
  * ticket+perfil (determinista). Los `human_captcha` se conservan como MARCA (no se ejecutan).
@@ -54,6 +69,7 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
   const signals = (recipe.signals || []).map(s => ({ kind: s.kind, match: s.match }));
   const out = { status: "failed", finalAttempted: false, step: null, message: "", signals: [], readBack: {}, mismatches: [], log: [], steps: steps.length };
   const note = (step, status, detail) => out.log.push({ step, status, detail });
+  let expectedHost = ""; // host del último `goto` (para reportar desajustes de host en vez de "no existe el campo")
   const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const readText = async () => (await session.evaluate(`document.body?document.body.innerText:""`) || "").replace(/\s+/g, " ");
   const matchSig = (text) => { const n = norm(text); for (const s of signals) if (n.includes(norm(s.match))) return s; return null; };
@@ -63,7 +79,7 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
       const s = steps[i];
       out.step = s.op; out.stepIndex = i;
 
-      if (s.op === "goto") { if (s.url) { await session.navigate(s.url); await sleep(1500); note("goto", "ok", s.url); } continue; }
+      if (s.op === "goto") { if (s.url) { await session.navigate(s.url); await sleep(1500); expectedHost = hostOf(s.url); note("goto", "ok", s.url); } continue; }
 
       if (s.op === "human_captcha") {
         // PAUSA HUMANA: no se intenta resolver; se entrega la MISMA pestaña en vivo.
@@ -77,19 +93,31 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
 
       if (s.op === "fill") {
         const tag = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return null; return e.tagName+":"+(e.type||"");})()`).catch(() => null);
-        if (!tag) { out.mismatches.push({ selector: s.selector, intended: s.value, kept: null, missing: true }); note("fill", "rejected", "no existe " + s.selector); out.status = "failed"; out.message = "No existe el campo " + s.selector; return out; }
+        if (!tag) {
+          out.mismatches.push({ selector: s.selector, intended: s.value, kept: null, missing: true });
+          note("fill", "rejected", "no existe " + s.selector);
+          out.status = "failed";
+          out.message = selectorMissMessage(s.selector, expectedHost, session._lastUrl);
+          return out;
+        }
         // TECLAS REALES (Input.insertText): los frameworks modernos ignoran e.value=+eventos sintéticos.
         const kept = await session.typeValue(s.selector, s.value).catch(() => null);
         out.readBack[s.selector] = kept;
         const same = kept != null && String(kept).trim() === String(s.value).trim();
-        if (!same) { out.mismatches.push({ selector: s.selector, intended: s.value, kept }); note("fill", "rejected", s.selector + " conservó '" + kept + "' (esperado '" + s.value + "')"); }
-        else note("fill", "ok", s.selector + " OK");
+        if (!same) {
+          out.mismatches.push({ selector: s.selector, intended: s.value, kept });
+          note("fill", "rejected", s.selector + " did NOT register (quedó '" + kept + "', se esperaba '" + s.value + "')");
+          out.status = "failed";
+          out.message = `El campo ${s.selector} NO registró el valor (did NOT register): quedó '${kept}', se esperaba '${s.value}'.`;
+          return out;
+        }
+        note("fill", "ok", s.selector + " registered");
         continue;
       }
 
       if (s.op === "click") {
         const ok = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return false; e.click(); return true;})()`).catch(() => false);
-        if (!ok) { note("click", "rejected", "no existe " + s.selector); out.status = "failed"; out.message = "No existe " + s.selector; return out; }
+        if (!ok) { note("click", "rejected", "no existe " + s.selector); out.status = "failed"; out.message = selectorMissMessage(s.selector, expectedHost, session._lastUrl); return out; }
         await sleep(2000); note("click", "ok", s.selector); continue;
       }
 
