@@ -78,10 +78,9 @@ export class Orchestrator {
     try {
       const read = await readTicketReal({ bytes, mime, env: this._envFor(job), model: readModel || this.env.ANTHROPIC_READ_MODEL });
       job.ticket = read.fields;
-      // Derivar la sucursal del ticket (texto: "Sucursal Malecon Restaurant" / "SUC. San Diego" / "Sucursal: ...").
+      // Sucursal / código de tienda vienen directamente del esquema estructurado del lector (sin regex).
       if (!job.ticket.branch) {
-        const rt = String(read.fields.receiptText || "");
-        job.ticket.branch = (rt.match(/(?:sucursal|suc\.?|tienda)\s*[:\-]?\s*([A-ZÁÉÍÓÚÑ][\w .]{2,40})/i) || [])[1]?.trim() || "";
+        job.ticket.branch = read.fields.branchName || read.fields.storeCode || "";
       }
       this._ev(job, "lectura", `Leído por ${read.model}. Emisor: ${read.fields.merchant || "?"}; portal: ${read.fields.portalUrl || "ninguno"}.`);
       if (read.fields.clientDataFound) this._ev(job, "lectura", `Propiedad de datos: hay datos fiscales de cliente en el ticket; NO se usan.`);
@@ -144,10 +143,14 @@ export class Orchestrator {
       await this._closeSession(job);
 
       if (!disc.recipe) {
-        // Si el explorador topó con un muro (no pudo pasar), o se agotó el presupuesto: fallback (c).
-        job.state = disc.wall ? "requiere_revision_humana" : "sin_receta";
-        if (disc.wall) { job.clientMessage = "Encontramos tu ticket y dimos el primer paso; hay un tramo que estamos revisando. Te avisamos."; job.internalAlert = { needsLookInto: true, at: nowIso(), reason: disc.notes, lastUrl: disc.path?.at(-1) || null }; this._ev(job, "fallback", `Muro en el descubrimiento (${disc.wall}): "${disc.notes}". Cliente informado + alerta interna.`); }
-        else this._ev(job, "exploracion", `No se pudo proponer receta: ${disc.notes}`);
+        // Muro o give_up (no se pudo proponer receta): nunca muere en sin_receta; pasa a revisión humana.
+        const cause = disc.wall || "give_up";
+        job.state = "requiere_revision_humana";
+        job.clientMessage = disc.wall
+          ? "Encontramos tu ticket y dimos el primer paso; hay un tramo que estamos revisando. Te avisamos."
+          : "Encontramos tu ticket, pero necesitamos revisar el portal manualmente. Te avisamos.";
+        job.internalAlert = { needsLookInto: true, at: nowIso(), reason: disc.notes, lastUrl: disc.path?.at(-1) || null, cause };
+        this._ev(job, "fallback", `${disc.wall ? `Muro en el descubrimiento (${disc.wall})` : "Explorador cedió (give_up)"}: "${disc.notes}". Cliente informado + alerta interna.`);
         return this.publicJob(job);
       }
       const check = validateRecipe(disc.recipe);

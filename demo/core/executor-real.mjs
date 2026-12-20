@@ -9,7 +9,7 @@
 // persona dice "ya lo resolví", se reanuda la misma sesión desde el SIGUIENTE índice: por eso un
 // CAPTCHA de imagen rotatoria (que cambia en cada carga) ya no falla — el código lo escribió la
 // persona en ESA página y no la recargamos.
-import { SELECT_OPTION_EVAL } from "./explorer-kit/widgets.mjs";
+import { SELECT_OPTION_EVAL, buildClickTextExpr } from "./explorer-kit/widgets.mjs";
 import { BrowserlessSession, sleep } from "./browserless-session.mjs";
 import { isCaptchaStep, isHumanGateStep, gateTypeOf, defaultGateMessage, checkDeadline } from "./engine.mjs";
 
@@ -149,7 +149,7 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
       }
 
       if (s.op === "clickText") {
-        const clicked = await session.evaluate(`(()=>{ const sel="a,button,input[type=submit],input[type=button],[role=button],[class*=clickable],[onclick]"; const els=[...document.querySelectorAll(sel)].filter(e=>e.offsetParent&&(e.innerText||e.value||"").trim().toLowerCase().includes(${JSON.stringify(String(s.text).toLowerCase())})); els.sort((a,b)=>(a.innerText||"").length-(b.innerText||"").length); const e=els[0]; if(!e) return false; e.click(); return true; })()`).catch(() => false);
+        const clicked = await session.evaluate(buildClickTextExpr(s.text)).catch(() => false);
         if (!clicked) { note("clickText", "rejected", "no se encontró '" + s.text + "'"); out.status = "failed"; out.message = "No se encontró el control '" + s.text + "'"; return out; }
         await sleep(2000); note("clickText", "ok", s.text); continue;
       }
@@ -209,7 +209,7 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
           const ok = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return false; e.click(); return true;})()`).catch(() => false);
           if (!ok) { out.status = "failed"; out.message = "No existe el botón final " + s.selector; return out; }
         } else {
-          const clicked = await session.evaluate(`(()=>{ const sel="a,button,input[type=submit],input[type=button],[role=button],[class*=clickable],[onclick]"; const els=[...document.querySelectorAll(sel)].filter(e=>e.offsetParent&&(e.innerText||e.value||"").trim().toLowerCase().includes(${JSON.stringify(String(s.text).toLowerCase())})); els.sort((a,b)=>(a.innerText||"").length-(b.innerText||"").length); const e=els[0]; if(!e) return false; e.click(); return true; })()`).catch(() => false);
+          const clicked = await session.evaluate(buildClickTextExpr(s.text)).catch(() => false);
           if (!clicked) { out.status = "failed"; out.message = "No se encontró el botón final '" + s.text + "'"; return out; }
         }
         await sleep(3500); note("final", "ok", s.selector || s.text); continue;

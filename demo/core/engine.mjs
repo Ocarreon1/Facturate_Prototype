@@ -86,7 +86,7 @@ export function defaultGateMessage(type) {
 /**
  * Clasifica la receta en COMPLETA o PARCIAL (para el validador y la promoción).
  *   complete = >=1 campo Y exactamente 1 op:"final" Y >=1 señal de éxito.
- *   partial  = >=1 campo Y sin "final" Y (una pausa human_gate/human_captcha O el flag explícito partial:true).
+ *   partial  = sin "final" Y (una pausa human_gate/human_captcha [permite 0 campos si la puerta aparece antes del formulario] O >=1 campo con el flag explícito partial:true).
  * Cualquier otra cosa NO es una receta aceptable.
  */
 export function recipeCompleteness(recipe) {
@@ -97,7 +97,7 @@ export function recipeCompleteness(recipe) {
   const hasPause = steps.some(isHumanGateStep);
   const flaggedPartial = recipe?.partial === true;
   const complete = fields >= 1 && finals === 1 && successSignals >= 1;
-  const partial = fields >= 1 && finals === 0 && (hasPause || flaggedPartial);
+  const partial = finals === 0 && (hasPause || (fields >= 1 && flaggedPartial));
   return { fields, finals, successSignals, hasPause, flaggedPartial, complete, partial };
 }
 
@@ -148,7 +148,8 @@ export function validateRecipe(r) {
   }
   // Completeness: la receta debe ser COMPLETA o una pausa PARCIAL explícita.
   const completeness = recipeCompleteness(r);
-  need(completeness.fields >= 1, "fields requerido: la receta debe declarar al menos un campo.");
+  const preFormHumanPause = completeness.partial && completeness.hasPause && r.status === "draft";
+  need(completeness.fields >= 1 || preFormHumanPause, "fields requerido: la receta debe declarar al menos un campo.");
   need(completeness.finals <= 1, "La receta no puede tener más de un paso final.");
   need(completeness.complete || completeness.partial, "La receta no es COMPLETA (>=1 campo, exactamente 1 op:'final', >=1 señal de éxito) ni una pausa PARCIAL explícita (human_gate/human_captcha o partial:true sin 'final').");
   if (completeness.partial) need(r.status === "draft", "Una receta PARCIAL solo puede estar en status 'draft' (nunca 'trusted').");
