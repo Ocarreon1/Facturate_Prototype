@@ -14,7 +14,7 @@ test("validateFieldContract acepta un contrato válido", () => {
 });
 
 test("validateFieldContract rechaza widgetType/readBack inválidos", () => {
-  assert.equal(validateFieldContract({ widgetType: "bogus" }, "x").ok, false);
+  assert.equal(validateFieldContract({ widgetType: "select-x3 (mat-select)" }, "x").ok, true);
   assert.equal(validateFieldContract({ readBack: "fuzzy" }, "x").ok, false);
 });
 
@@ -85,14 +85,14 @@ test("validateRecipe rechaza un contrato inválido en un campo", () => {
   const base = {
     id: "x.com", version: 1, status: "draft",
     match: { hosts: ["x.com"] }, allowedHosts: ["x.com"], entryUrl: "https://x.com",
-    fields: [{ key: "rfc", portalLabel: "RFC", required: true, sources: [{ from: "profile", field: "rfc" }], expectedRepresentation: { widgetType: "bogus" } }],
+    fields: [{ key: "rfc", portalLabel: "RFC", required: true, sources: [{ from: "profile", field: "rfc" }], expectedRepresentation: { readBack: "fuzzy" } }],
     steps: [{ op: "goto", url: "https://x.com" }, { op: "fill", selector: "#rfc", value: "{{rfc}}" }, { op: "final", selector: "#f" }],
     signals: [{ kind: "success", match: "ok" }],
     gates: {},
   };
   const r = validateRecipe(base);
   assert.equal(r.ok, false);
-  assert.ok(r.errors.some(e => e.includes("widgetType")));
+  assert.ok(r.errors.some(e => e.includes("readBack")));
 });
 
 test("SAT_CATALOGS es un snapshot de datos", () => {

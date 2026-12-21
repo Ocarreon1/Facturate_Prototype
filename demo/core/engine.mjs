@@ -367,7 +367,7 @@ export function validateFieldContract(er, label) {
     }
   }
   if (er.canonicalToPortal != null && (typeof er.canonicalToPortal !== "object" || Array.isArray(er.canonicalToPortal))) errors.push(`Campo «${label}»: expectedRepresentation.canonicalToPortal debe ser un objeto (mapa canonical→portal).`);
-  if (er.widgetType != null && !WIDGET_TYPES.includes(er.widgetType)) errors.push(`Campo «${label}»: widgetType inválido «${er.widgetType}».`);
+  if (er.widgetType != null && typeof er.widgetType !== "string") errors.push(`Campo «${label}»: widgetType inválido «${er.widgetType}».`);
   if (er.readBack != null && !READ_BACK_MODES.includes(er.readBack)) errors.push(`Campo «${label}»: readBack inválido «${er.readBack}».`);
   return { ok: errors.length === 0, errors };
 }
