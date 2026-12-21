@@ -839,12 +839,12 @@ export function finalizeRecipeFromProposal(proposed, host, entryUrl, ticket, isC
   // la entrada (ya cubierta por el `goto` inicial), así que se omite.
   const extraGotos = [];
   {
-    let prevHost = null;
+    let prevUrl = null;
     for (const u of (visitedPath || [])) {
-      let h; try { h = new URL(u).hostname.toLowerCase().replace(/^www\./, ""); } catch { h = ""; }
-      if (!h || h === prevHost) continue;
-      if (prevHost !== null) { extraGotos.push({ op: "goto", url: u }); addHost(u); }
-      prevHost = h;
+      // captura cada URL (no solo host) para reconstruir la navegacion completa.
+      if (!u || (prevUrl !== null && u === prevUrl)) continue;
+      if (prevUrl !== null) { extraGotos.push({ op: "goto", url: u }); addHost(u); }
+      prevUrl = u;
     }
   }
 

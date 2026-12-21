@@ -32,10 +32,10 @@ test("engine: human_gate es op válido (login/bot_check/manual_field) y pausa pa
   }
 });
 
-test("engine: human_gate sin type/message o manual_field sin value se rechaza", () => {
+test("engine: human_gate sin type/message se rechaza; manual_field sin value es valido", () => {
   assert.equal(validateRecipe(partialGate({ op: "human_gate" })).ok, false);
   assert.equal(validateRecipe(partialGate({ op: "human_gate", type: "login" })).ok, false);
-  assert.equal(validateRecipe(partialGate({ op: "human_gate", type: "manual_field", message: "x" })).ok, false);
+  assert.equal(validateRecipe(partialGate({ op: "human_gate", type: "manual_field", message: "x" })).ok, true);
   assert.equal(validateRecipe(partialGate({ op: "human_gate", type: "nope", message: "x" })).ok, false);
 });
 

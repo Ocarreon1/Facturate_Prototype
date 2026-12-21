@@ -87,7 +87,7 @@ export class Orchestrator {
       if (read.fields.clientDataFound) this._ev(job, "lectura", `Propiedad de datos: hay datos fiscales de cliente en el ticket; NO se usan.`);
       const manual = detectManualChannel(read.fields);
       if (manual) { job.state = "canal_manual"; job.manual = manual; this._ev(job, "resolucion", manual.instructions); return this.publicJob(job); }
-      if (!read.fields.portalUrl) { const qr = decodeQr(bytes, mime); if (qr && /^https?:\/\//i.test(String(qr))) { read.fields.portalUrl = String(qr).trim(); job.ticket.portalUrl = read.fields.portalUrl; this._ev(job, "lectura", "Portal detectado por QR del ticket."); } }
+      if (!read.fields.portalUrl) { const qr = decodeQr(bytes, mime); if (qr && /^https?:\/\//i.test(String(qr))) { read.fields.portalUrl = String(qr).trim(); job.ticket.portalUrl = read.fields.portalUrl; this._ev(job, "lectura", "Portal detectado por QR del ticket."); } else { this._ev(job, "lectura", "QR del ticket: sin URL legible (mime " + (mime || "?") + ")."); } }
       if (!read.fields.portalUrl) { job.state = "necesita_datos"; this._ev(job, "resolucion", "El ticket no trae liga de facturación electrónica."); return this.publicJob(job); }
       if (!this._envFor(job).BROWSERLESS_TOKEN) { job.state = "sin_navegador"; this._ev(job, "resolucion", "Falta BROWSERLESS_TOKEN (escríbela en «Tu configuración» o en el entorno del servidor)."); return this.publicJob(job); }
 
@@ -601,7 +601,7 @@ export class Orchestrator {
       job.state = "promovida";
     } else {
       job.state = "listo_para_aprobar";
-      this._ev(job, "promocion", `Aún no: ${promo.cleanRehearsals}/${promo.threshold.cleanRehearsals} ensayos, ${promo.approvals}/${promo.threshold.approvals} aprobaciones.`);
+      this._ev(job, "promocion", promo.reason ? promo.reason : `Aún no: ${promo.cleanRehearsals}/${promo.threshold.cleanRehearsals} ensayos, ${promo.approvals}/${promo.threshold.approvals} aprobaciones.`);
     }
     return this.publicJob(job);
   }

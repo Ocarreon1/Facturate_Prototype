@@ -133,7 +133,7 @@ export function validateRecipe(r) {
       if (s.op === "human_gate") {
         need(HUMAN_GATE_TYPES.includes(s.type), `human_gate.type debe ser uno de: ${HUMAN_GATE_TYPES.join("|")}.`);
         need(typeof s.message === "string" && s.message.trim().length > 0, "human_gate requiere message (qué debe hacer la persona).");
-        if (s.type === "manual_field") need(typeof s.value === "string" && s.value.length > 0, "human_gate manual_field requiere value (el valor a escribir).");
+        if (s.type === "manual_field") need(s.value == null || typeof s.value === "string", "human_gate manual_field: value debe ser texto (o vacio; la persona resuelve el campo).");
       }
       // Pistas de CAPTCHA (solo para puertas de tipo captcha, incluido human_gate type:"captcha").
       // No son obligatorias: el motor pausa y la persona resuelve en la sesión en vivo.
