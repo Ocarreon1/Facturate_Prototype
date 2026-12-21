@@ -160,16 +160,20 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
         const pickFn = SELECT_OPTION_EVAL.toString();
         const picked = await session.evaluate(`(async()=>{
           const pickFn = ${pickFn};
+          let sawAmbiguous = false;
           for (let attempt=0; attempt<3; attempt++) {
             const el = document.querySelector(${JSON.stringify(s.selector)});
             // Solo abrir con click si NO es un <select> nativo (clickear un <select> abre el dropdown nativo).
             if (el && el.tagName !== "SELECT") { try { el.click(); } catch {} await new Promise(r=>setTimeout(r, attempt===0?1100:1500)); }
-            if (pickFn(${JSON.stringify(s.selector)}, ${JSON.stringify(s.label)})) { await new Promise(r=>setTimeout(r,600)); return true; }
+            const r = pickFn(${JSON.stringify(s.selector)}, ${JSON.stringify(s.label)});
+            if (r === true) { await new Promise(r=>setTimeout(r,600)); return true; }
+            if (r === "ambiguous") sawAmbiguous = true;
             if (!el) await new Promise(r=>setTimeout(r, 600));
           }
-          return false;
+          return sawAmbiguous ? "ambiguous" : false;
         })()`).catch(() => false);
-        if (!picked) { note("selectOption", "rejected", "no se ofreció '" + s.label + "'"); out.status = "rejected"; out.message = "El combo no ofrece '" + s.label + "'"; return out; }
+        if (picked === "ambiguous") { note("selectOption", "rejected", "opción ambigua para '" + s.label + "'"); out.status = "rejected"; out.message = "La opción '" + s.label + "' es ambigua (varias coinciden)."; return out; }
+        if (picked !== true) { note("selectOption", "rejected", "no se ofreció '" + s.label + "'"); out.status = "rejected"; out.message = "El combo no ofrece '" + s.label + "'"; return out; }
         note("selectOption", "ok", s.label); continue;
       }
 

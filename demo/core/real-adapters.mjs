@@ -1110,7 +1110,7 @@ export function createSessionDiscovery(session) {
         }
         if (op.op === "selectOption") {
           const pickFn = SELECT_OPTION_EVAL.toString();
-          const picked = await session.evaluate(`(async()=>{ const pickFn=${pickFn}; for(let a=0;a<3;a++){ const el=document.querySelector(${JSON.stringify(op.selector)}); if(el && el.tagName!=="SELECT"){ try{el.click();}catch{} await new Promise(r=>setTimeout(r,a===0?1100:1500)); } if(pickFn(${JSON.stringify(op.selector)}, ${JSON.stringify(interp(op.value, known))})) return true; await new Promise(r=>setTimeout(r,400)); } return false; })()`).catch(() => false);
+          const picked = await session.evaluate(`(async()=>{ const pickFn=${pickFn}; let sawAmbiguous=false; for(let a=0;a<3;a++){ const el=document.querySelector(${JSON.stringify(op.selector)}); if(el && el.tagName!=="SELECT"){ try{el.click();}catch{} await new Promise(r=>setTimeout(r,a===0?1100:1500)); } const r=pickFn(${JSON.stringify(op.selector)}, ${JSON.stringify(interp(op.value, known))}); if(r===true) return true; if(r==="ambiguous") sawAmbiguous=true; await new Promise(r=>setTimeout(r,400)); } return sawAmbiguous?"ambiguous":false; })()`).catch(() => false);
           log.push("selectOption " + op.selector + " -> " + op.value + " = " + picked);
           checks.push({ op: "selectOption", selector: op.selector, picked, value: interp(op.value, known) });
           continue;
