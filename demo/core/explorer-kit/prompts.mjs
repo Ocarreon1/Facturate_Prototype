@@ -106,6 +106,7 @@ export function explorerSystemPrompt({ available = [] } = {}) {
     '  recipe: solo cuando decision="propose"; si no, null.',
     "",
     "DATOS DISPONIBLES (placeholders que puedes usar en value): " + (available.join(", ") || "(ninguno)"),
+    "TRANSFORMS de campo (usa estos nombres exactos; un sinonimo como uppercase se normaliza a upper): trim, upper, lower, digits, stripLeadingZeros, collapseSpaces, amount, date:dd/mm/yyyy, date:yyyy-mm-dd, date:dd/mm/yy, time, time:hh:mm, time:hh:mm:ss, maxLen:N, padStart:N, catalog:usoCFDI|regimenFiscal|formaPago.",
   ].join("\n");
 }
 

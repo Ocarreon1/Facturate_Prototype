@@ -5,7 +5,7 @@ import { decideSchema as kitDecideSchema, recipeSchema as kitRecipeSchema, explo
 import { selectOptionScript, SNAP_PAGE_EVAL, CLICK_TEXT_EVAL, buildSnapExpr, buildClickTextExpr } from "./explorer-kit/widgets.mjs";
 import { isTrueBlock } from "./explorer-kit/rules.mjs";
 import { detectCaptchaKind } from "./explorer-kit/captcha.mjs";
-import { dedupRecipeSteps, isHumanGateStep, HUMAN_GATE_TYPES, defaultGateMessage, deriveTransformsFromContract, derivePatternFromContract } from "./engine.mjs";
+import { dedupRecipeSteps, isHumanGateStep, HUMAN_GATE_TYPES, defaultGateMessage, deriveTransformsFromContract, derivePatternFromContract, canonicalTransform } from "./engine.mjs";
 import { validateGotoUrl, actionKey, compactPageLine, compactOutbound, isNonPageResource, isDeadEndUrl } from "./explorer-kit/loop-guard.mjs";
 
 /** Nombre de campo/placeholder válido (sin llaves). Rechaza valores literales tipo "01-Dec-26". */
@@ -796,7 +796,7 @@ function buildFields(proposed, isClientIdentity) {
     const from = isClientIdentity(key) ? "profile" : (f.from === "profile" ? "profile" : "ticket");
     const er = (f.expectedRepresentation && typeof f.expectedRepresentation === "object" && !Array.isArray(f.expectedRepresentation)) ? f.expectedRepresentation : undefined;
     // El contrato (o un transform explícito) manda; por defecto NADA se aplica (IDs alfanuméricos se preservan).
-    const transforms = Array.isArray(f.transforms) && f.transforms.length ? f.transforms : deriveTransformsFromContract(er, key, from);
+    const transforms = Array.isArray(f.transforms) && f.transforms.length ? f.transforms.map(canonicalTransform) : deriveTransformsFromContract(er, key, from);
     const pattern = (f.pattern && String(f.pattern)) || derivePatternFromContract(er);
     const field = {
       key, portalLabel: f.portalLabel || key, required: f.required !== false,

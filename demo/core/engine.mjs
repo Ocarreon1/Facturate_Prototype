@@ -236,9 +236,17 @@ export function assertCompleteRecipe(recipe) {
 }
 
 // ── Transformaciones deterministas de valores ────────────────────────────────
+const TRANSFORM_ALIASES = { uppercase: "upper", lowercase: "lower", touppercase: "upper", tolowercase: "lower" };
+
+export function canonicalTransform(t) {
+  const s = String(t == null ? "" : t).trim();
+  return TRANSFORM_ALIASES[s.toLowerCase()] || s;
+}
+
 export function applyTransforms(value, transforms = []) {
   let v = value == null ? null : String(value);
-  for (const t of transforms) {
+  for (const raw of transforms) {
+    const t = canonicalTransform(raw);
     if (v == null) return null;
     if (t === "trim") v = v.trim();
     else if (t === "upper") v = v.toUpperCase();
@@ -348,9 +356,10 @@ export const READ_BACK_MODES = ["exact", "normalized", "none"];
 /** ¿Es un transform válido? (los que aplica applyTransforms). */
 export function isValidTransform(t) {
   if (typeof t !== "string") return false;
-  if (["trim", "upper", "lower", "digits", "stripLeadingZeros", "collapseSpaces", "amount", "date:dd/mm/yyyy", "date:yyyy-mm-dd", "date:dd/mm/yy", "time", "time:hh:mm", "time:hh:mm:ss"].includes(t)) return true;
-  if (/^(maxLen|padStart):\d+$/.test(t)) return true;
-  if (/^catalog:(usoCFDI|regimenFiscal|formaPago)$/.test(t)) return true;
+  const c = canonicalTransform(t);
+  if (["trim", "upper", "lower", "digits", "stripLeadingZeros", "collapseSpaces", "amount", "date:dd/mm/yyyy", "date:yyyy-mm-dd", "date:dd/mm/yy", "time", "time:hh:mm", "time:hh:mm:ss"].includes(c)) return true;
+  if (/^(maxLen|padStart):\d+$/.test(c)) return true;
+  if (/^catalog:(usoCFDI|regimenFiscal|formaPago)$/.test(c)) return true;
   return false;
 }
 
