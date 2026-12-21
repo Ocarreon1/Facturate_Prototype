@@ -49,8 +49,8 @@ export function recipeSchema() {
               type: "object", additionalProperties: false,
               properties: {
                 format: { type: "string" },
-                allowedValues: { type: "array", items: { anyOf: [{ type: "string" }, { type: "object", additionalProperties: false, required: ["value", "label"], properties: { value: { type: "string" }, label: { type: "string" } } }] } },
-                canonicalToPortal: { type: "object", additionalProperties: { type: "string" } },
+                allowedValues: { type: "array", items: { type: "string" } },
+                canonicalToPortal: { type: "object", additionalProperties: true },
                 widgetType: { type: "string" },
                 readBack: { type: "string", enum: ["exact", "normalized", "none"] },
               },
