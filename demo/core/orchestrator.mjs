@@ -7,6 +7,7 @@ import { resolveMerchant } from "./resolver.mjs";
 import { computeValues, runRecipe } from "./executor.mjs";
 import { readTicket, explorePortal } from "./ai-roles.mjs";
 import { readTicketReal, discoverAndProposeRecipe, createBrowserlessRealPort, createSessionDiscovery } from "./real-adapters.mjs";
+import { decodeQr } from "./qr-decode.mjs";
 import { runRecipeReal } from "./executor-real.mjs";
 import { BrowserlessSession } from "./browserless-session.mjs";
 import { validateRecipe, promotionStatus, recordRehearsal, recordApproval, demoteOnFailure, digestRecipe, mode, checkDeadline } from "./engine.mjs";
@@ -86,6 +87,7 @@ export class Orchestrator {
       if (read.fields.clientDataFound) this._ev(job, "lectura", `Propiedad de datos: hay datos fiscales de cliente en el ticket; NO se usan.`);
       const manual = detectManualChannel(read.fields);
       if (manual) { job.state = "canal_manual"; job.manual = manual; this._ev(job, "resolucion", manual.instructions); return this.publicJob(job); }
+      if (!read.fields.portalUrl) { const qr = decodeQr(bytes, mime); if (qr && /^https?:\/\//i.test(String(qr))) { read.fields.portalUrl = String(qr).trim(); job.ticket.portalUrl = read.fields.portalUrl; this._ev(job, "lectura", "Portal detectado por QR del ticket."); } }
       if (!read.fields.portalUrl) { job.state = "necesita_datos"; this._ev(job, "resolucion", "El ticket no trae liga de facturación electrónica."); return this.publicJob(job); }
       if (!this._envFor(job).BROWSERLESS_TOKEN) { job.state = "sin_navegador"; this._ev(job, "resolucion", "Falta BROWSERLESS_TOKEN (escríbela en «Tu configuración» o en el entorno del servidor)."); return this.publicJob(job); }
 
@@ -458,6 +460,18 @@ export class Orchestrator {
     const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
     if (job.state !== "needs_captcha") throw new Error("Este trabajo no está esperando un CAPTCHA.");
     return this.resumeHuman(jobId, { by });
+  }
+
+  async autoResumeIfCleared(jobId) {
+    const job = this.jobs.get(jobId);
+    if (!job || (job.state !== "needs_human" && job.state !== "needs_captcha")) return false;
+    if (!job.session) return false;
+    const type = job.gate?.type || (job.state === "needs_captcha" ? "captcha" : "bot_check");
+    if (type !== "bot_check" && type !== "captcha") return false;
+    const cleared = await job.session.detectGateCleared(type).catch(() => false);
+    if (!cleared) return false;
+    await this.resumeHuman(jobId, { by: "auto-detect" });
+    return true;
   }
 
   async _run(job) {

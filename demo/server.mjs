@@ -136,7 +136,9 @@ const server = http.createServer(async (req, res) => {
       return json(res, { jobs });
     }
     if (p === "/api/job" && req.method === "GET") {
-      const job = orch.jobs.get(url.searchParams.get("id"));
+      const id = url.searchParams.get("id");
+      try { await orch.autoResumeIfCleared(id); } catch {}
+      const job = orch.jobs.get(id);
       return job ? json(res, { job: orch.publicJob(job) }) : json(res, { error: "no encontrado" }, 404);
     }
 

@@ -3,10 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Factúrate v2 — motor de recetas que aprende portales de facturación (prototipo).",
+  "description": "Facturate v2 - motor de recetas que aprende portales de facturacion (prototipo).",
   "engines": { "node": ">=18" },
   "scripts": {
     "start": "node demo/server.mjs",
     "test": "node --test demo/test/*.test.mjs"
+  },
+  "dependencies": {
+    "jsqr": "^1.4.0",
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0"
   }
 }

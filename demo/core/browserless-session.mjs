@@ -222,6 +222,16 @@ export class BrowserlessSession {
     }
   }
 
+  async detectGateCleared(gateType = "captcha") {
+    try {
+      const text = await this.evaluate("document.body.innerText").catch(() => "");
+      const t = String(text || "").toLowerCase();
+      if (gateType === "bot_check") return !/verifying you are human|just a moment|checking your browser/.test(t) && t.trim().length > 0;
+      if (gateType === "captcha") return !/captcha|recaptcha|hcaptcha|not a robot|no soy un robot|turnstile|escriba el c[oó]digo/.test(t) && t.trim().length > 0;
+      return false;
+    } catch { return false; }
+  }
+
   async close() {
     try { if (this.stopPath) await fetch(`${this.baseUrl}${this.stopPath}`, { method: "DELETE", headers: { Authorization: `Bearer ${this.token.trim()}` } }); }
     catch { /* el proveedor cierra solo por timeout */ }
