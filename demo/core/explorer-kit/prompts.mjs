@@ -50,7 +50,7 @@ export function recipeSchema() {
               properties: {
                 format: { type: "string" },
                 allowedValues: { type: "array", items: { type: "string" } },
-                canonicalToPortal: { type: "object", additionalProperties: true },
+                
                 widgetType: { type: "string" },
                 readBack: { type: "string", enum: ["exact", "normalized", "none"] },
               },
