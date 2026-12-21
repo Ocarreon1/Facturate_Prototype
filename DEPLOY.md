@@ -80,7 +80,7 @@ El pipeline completo (`demo/server.mjs`) necesita **las dos claves** (Anthropic 
 
 **Render / Railway / Fly.io** (o cualquier host Node ≥ 18):
 
-1. Build command: *(ninguno, no hay build — es ESM sin dependencias)*.
+1. Build command: `npm install` (instala jsqr + jpeg-js + pngjs — el lector de QR del ticket).
 2. Start command: `node demo/server.mjs`.
 3. Variables de entorno (en el panel del host): `ANTHROPIC_API_KEY`, `BROWSERLESS_TOKEN`, y las
    opcionales de la tabla de arriba (`ANTHROPIC_READ_MODEL`, `ANTHROPIC_EXPLORE_MODEL`,
@@ -90,6 +90,7 @@ El pipeline completo (`demo/server.mjs`) necesita **las dos claves** (Anthropic 
 En local:
 
 ```bash
+npm install   # una vez (instala jsqr/jpeg-js/pngjs)
 node demo/server.mjs
 # → http://127.0.0.1:4321  (demo simulada)  y  /live  (foto real con las claves)
 ```
