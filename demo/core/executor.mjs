@@ -27,6 +27,18 @@ export function computeValues(recipe, ticket, profile) {
       if (value != null && String(value).length) break;
     }
     value = applyTransforms(value, f.transforms);
+    // Contrato de entrada: mapea el valor canónico a la representación exacta del portal.
+    const er = f.expectedRepresentation;
+    if (er && value != null && String(value).length) {
+      const ctp = er.canonicalToPortal || {};
+      const canon = String(value).trim();
+      if (Object.prototype.hasOwnProperty.call(ctp, canon)) value = ctp[canon];
+      else if (Object.prototype.hasOwnProperty.call(ctp, canon.toUpperCase())) value = ctp[canon.toUpperCase()];
+      if (Array.isArray(er.allowedValues) && er.allowedValues.length) {
+        const ok = er.allowedValues.some(a => String(typeof a === "string" ? a : a.value) === String(value));
+        if (!ok) { missing.push(`${f.portalLabel} (valor fuera de los permitidos)`); value = null; }
+      }
+    }
     if (f.pattern && value != null && !new RegExp(f.pattern).test(String(value))) { missing.push(`${f.portalLabel} (no cumple formato)`); value = null; }
     if (f.required && (value == null || value === "")) { if (!missing.some(m => m.startsWith(f.portalLabel))) missing.push(f.portalLabel); value = null; }
     values[f.key] = value;
@@ -188,10 +200,15 @@ function explainKind(kind) {
 }
 
 export function compareField(intended, kept, verify = "exact") {
+  if (verify === "none") return true; // no se relee este campo
   if (kept == null) return false;
   const a = String(intended), b = String(kept);
   if (verify === "digits") return a.replace(/\D/g, "") === b.replace(/\D/g, "");
   if (verify === "upper") return a.toUpperCase() === b.toUpperCase();
+  if (verify === "normalized") {
+    const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+    return norm(a) === norm(b);
+  }
   return a === b;
 }
 

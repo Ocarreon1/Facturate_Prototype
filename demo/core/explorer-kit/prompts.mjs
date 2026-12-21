@@ -43,6 +43,18 @@ export function recipeSchema() {
           properties: {
             key: { type: "string" }, portalLabel: { type: "string" },
             from: { type: "string", enum: ["ticket", "profile"] }, ticketField: { type: "string" }, required: { type: "boolean" },
+            pattern: { type: "string" },
+            transforms: { type: "array", items: { type: "string" } },
+            expectedRepresentation: {
+              type: "object", additionalProperties: false,
+              properties: {
+                format: { type: "string" },
+                allowedValues: { type: "array", items: { anyOf: [{ type: "string" }, { type: "object", additionalProperties: false, required: ["value", "label"], properties: { value: { type: "string" }, label: { type: "string" } } }] } },
+                canonicalToPortal: { type: "object", additionalProperties: { type: "string" } },
+                widgetType: { type: "string" },
+                readBack: { type: "string", enum: ["exact", "normalized", "none"] },
+              },
+            },
           },
         },
       },

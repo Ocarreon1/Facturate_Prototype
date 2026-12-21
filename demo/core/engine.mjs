@@ -165,6 +165,29 @@ export function validateRecipe(r) {
       }
     }
   }
+  // Contratos de entrada por campo (`expectedRepresentation`, `transforms`, `pattern`).
+  for (const f of r.fields || []) {
+    if (!f || typeof f !== "object") { errors.push("Cada elemento de fields debe ser un objeto."); continue; }
+    const label = f.key || f.portalLabel || "(sin clave)";
+    if (f.transforms != null) {
+      if (!Array.isArray(f.transforms)) errors.push(`Campo «${label}»: transforms debe ser arreglo.`);
+      else {
+        for (const t of f.transforms) {
+          if (!isValidTransform(t)) errors.push(`Campo «${label}»: transform inválido «${t}».`);
+        }
+      }
+    }
+    if (f.pattern != null && f.pattern !== "") {
+      if (typeof f.pattern !== "string") errors.push(`Campo «${label}»: pattern debe ser texto.`);
+      else {
+        try { new RegExp(f.pattern); } catch { errors.push(`Campo «${label}»: pattern no es una expresión regular válida.`); }
+      }
+    }
+    if (f.expectedRepresentation != null) {
+      const vc = validateFieldContract(f.expectedRepresentation, label);
+      for (const e of vc.errors) errors.push(e);
+    }
+  }
   // Propiedad de datos: el RFC/identidad del receptor NO puede venir del ticket, etc.
   for (const v of ownershipViolations(r)) errors.push(v);
   return { ok: errors.length === 0, errors };
@@ -219,12 +242,21 @@ export function applyTransforms(value, transforms = []) {
     if (v == null) return null;
     if (t === "trim") v = v.trim();
     else if (t === "upper") v = v.toUpperCase();
+    else if (t === "lower") v = v.toLowerCase();
     else if (t === "digits") v = v.replace(/\D/g, "");
     else if (t === "stripLeadingZeros") v = v.replace(/^0+(?=\d)/, "");
     else if (t === "collapseSpaces") v = v.replace(/\s+/g, " ").trim();
     else if (t.startsWith("maxLen:")) v = v.slice(0, Number(t.split(":")[1]));
+    else if (t.startsWith("padStart:")) { const n = Number(t.split(":")[1]); if (Number.isFinite(n)) v = v.padStart(n, "0"); }
     else if (t === "date:dd/mm/yyyy") v = isoToDmy(v);
+    else if (t === "date:yyyy-mm-dd") v = isoToYmd(v);
+    else if (t === "date:dd/mm/yy") v = isoToDmyShort(v);
+    else if (t === "time" || t === "time:hh:mm") v = isoToTime(v, { seconds: false });
+    else if (t === "time:hh:mm:ss") v = isoToTime(v, { seconds: true });
     else if (t === "amount") v = normalizeAmountText(v);
+    else if (t === "catalog:usoCFDI") v = catalogLabel("usoCFDI", v);
+    else if (t === "catalog:regimenFiscal") v = catalogLabel("regimenFiscal", v);
+    else if (t === "catalog:formaPago") v = catalogLabel("formaPago", v);
   }
   return v;
 }
@@ -256,6 +288,114 @@ export function normalizeAmountText(text) {
   } else intPart = s;
   if (!/^\d+$/.test(intPart)) return "";
   return `${intPart}.${(frac + "00").slice(0, 2)}`;
+}
+
+// ── Fecha/hora auxiliares ──────────────────────────────────────────────────
+export function isoToYmd(iso) {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : String(iso || "");
+}
+export function isoToDmyShort(iso) {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : String(iso || "");
+}
+export function isoToTime(iso, { seconds = false } = {}) {
+  const m = String(iso || "").match(/T(\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return String(iso || "");
+  return seconds && m[3] ? `${m[1]}:${m[2]}:${m[3]}` : `${m[1]}:${m[2]}`;
+}
+
+// ── Catálogos SAT CFDI 4.0 (subconjunto; snapshot de DATOS, no lógica) ──────
+export const SAT_CATALOGS = {
+  usoCFDI: {
+    G01: "Adquisición de mercancías",
+    G02: "Devoluciones, descuentos o bonificaciones",
+    G03: "Gastos en general",
+    I01: "Construcciones",
+    I02: "Mobiliario y equipo de oficina por inversiones",
+    I03: "Equipo de transporte",
+    P01: "Por definir",
+  },
+  regimenFiscal: {
+    "601": "General de Ley Personas Morales",
+    "603": "Personas Morales con Fines no Lucrativos",
+    "606": "Arrendamiento",
+    "612": "Personas Físicas con Actividades Empresariales y Profesionales",
+    "614": "Ingresos por Sueldos y Salarios",
+    "621": "Incorporación Fiscal",
+    "625": "Régimen de las Actividades Empresariales con ingresos a través de Plataformas Tecnológicas",
+    "626": "Régimen Simplificado de Confianza",
+  },
+  formaPago: {
+    "01": "Efectivo",
+    "02": "Cheque nominativo",
+    "03": "Transferencia electrónica de fondos",
+    "04": "Tarjeta de crédito",
+    "28": "Tarjeta de débito",
+    "99": "Por definir",
+  },
+};
+function catalogLabel(which, v) {
+  const catalog = SAT_CATALOGS[which] || {};
+  const code = String(v == null ? "" : v).trim().toUpperCase();
+  return catalog[code] || v;
+}
+
+// ── Contrato de entrada por campo (expectedRepresentation) ──────────────────
+export const WIDGET_TYPES = ["text", "select", "combobox", "date", "datetime", "time", "number", "checkbox", "radio", "masked", "search"];
+export const READ_BACK_MODES = ["exact", "normalized", "none"];
+
+/** ¿Es un transform válido? (los que aplica applyTransforms). */
+export function isValidTransform(t) {
+  if (typeof t !== "string") return false;
+  if (["trim", "upper", "lower", "digits", "stripLeadingZeros", "collapseSpaces", "amount", "date:dd/mm/yyyy", "date:yyyy-mm-dd", "date:dd/mm/yy", "time", "time:hh:mm", "time:hh:mm:ss"].includes(t)) return true;
+  if (/^(maxLen|padStart):\d+$/.test(t)) return true;
+  if (/^catalog:(usoCFDI|regimenFiscal|formaPago)$/.test(t)) return true;
+  return false;
+}
+
+/** Valida el objeto expectedRepresentation de un campo. Devuelve { ok, errors }. */
+export function validateFieldContract(er, label) {
+  const errors = [];
+  if (!er || typeof er !== "object" || Array.isArray(er)) return { ok: false, errors: [`Campo «${label}»: expectedRepresentation debe ser un objeto.`] };
+  if (er.format != null && typeof er.format !== "string") errors.push(`Campo «${label}»: expectedRepresentation.format debe ser texto.`);
+  if (er.allowedValues != null) {
+    if (!Array.isArray(er.allowedValues)) errors.push(`Campo «${label}»: expectedRepresentation.allowedValues debe ser arreglo.`);
+    else for (const av of er.allowedValues) {
+      if (av == null) continue;
+      if (typeof av !== "string" && (typeof av !== "object" || typeof av.value !== "string")) errors.push(`Campo «${label}»: allowedValues[] debe ser texto o {value,label}.`);
+    }
+  }
+  if (er.canonicalToPortal != null && (typeof er.canonicalToPortal !== "object" || Array.isArray(er.canonicalToPortal))) errors.push(`Campo «${label}»: expectedRepresentation.canonicalToPortal debe ser un objeto (mapa canonical→portal).`);
+  if (er.widgetType != null && !WIDGET_TYPES.includes(er.widgetType)) errors.push(`Campo «${label}»: widgetType inválido «${er.widgetType}».`);
+  if (er.readBack != null && !READ_BACK_MODES.includes(er.readBack)) errors.push(`Campo «${label}»: readBack inválido «${er.readBack}».`);
+  return { ok: errors.length === 0, errors };
+}
+
+/** Contrato vacío por defecto (nada forzado; preserva el valor). */
+export function defaultExpectedRepresentation() {
+  return { format: "", allowedValues: [], canonicalToPortal: {}, widgetType: "text", readBack: "exact" };
+}
+
+/** Deriva transforms deterministas a partir del contrato. Por defecto: NADA (preservar). */
+export function deriveTransformsFromContract(er, key, from) {
+  const t = [];
+  if (from === "profile" && /rfc/i.test(String(key || ""))) t.push("upper", "trim");
+  // El contrato NO obliga a "digits" por defecto: IDs alfanuméricos (WD196350, FBEC95A6) se preservan.
+  return t;
+}
+
+/** Deriva un pattern (regex) a partir del contrato, o null si no hay señal clara. */
+export function derivePatternFromContract(er) {
+  const av = er?.allowedValues || [];
+  if (av.length) {
+    const vals = av.map(a => (typeof a === "string" ? a : a?.value)).filter(Boolean);
+    if (vals.length) {
+      const esc = vals.map(v => String(v).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      return `^(?:${esc.join("|")})$`;
+    }
+  }
+  return null;
 }
 
 // ── Promoción / decaimiento ──────────────────────────────────────────────────

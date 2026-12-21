@@ -5,7 +5,7 @@ import { decideSchema as kitDecideSchema, recipeSchema as kitRecipeSchema, explo
 import { selectOptionScript, SNAP_PAGE_EVAL, CLICK_TEXT_EVAL, buildSnapExpr, buildClickTextExpr } from "./explorer-kit/widgets.mjs";
 import { isTrueBlock } from "./explorer-kit/rules.mjs";
 import { detectCaptchaKind } from "./explorer-kit/captcha.mjs";
-import { dedupRecipeSteps, isHumanGateStep, HUMAN_GATE_TYPES, defaultGateMessage } from "./engine.mjs";
+import { dedupRecipeSteps, isHumanGateStep, HUMAN_GATE_TYPES, defaultGateMessage, deriveTransformsFromContract, derivePatternFromContract } from "./engine.mjs";
 import { validateGotoUrl, actionKey, compactPageLine, compactOutbound, isNonPageResource, isDeadEndUrl } from "./explorer-kit/loop-guard.mjs";
 
 /** Nombre de campo/placeholder válido (sin llaves). Rechaza valores literales tipo "01-Dec-26". */
@@ -414,22 +414,7 @@ export async function explorePortalReal({ state, entryUrl, ticket, profile, env,
   const buttons = state?.buttons || [];
   const clickables = state?.clickables || [];
   const links = state?.links || [];
-  const schema = {
-    type: "object", additionalProperties: false,
-    required: ["name", "fields", "steps", "signals", "gates", "notes"],
-    properties: {
-      name: { type: "string" },
-      fields: { type: "array", items: { type: "object", additionalProperties: false, required: ["key", "portalLabel", "from", "ticketField", "required"],
-        properties: { key: { type: "string" }, portalLabel: { type: "string" }, from: { type: "string", enum: ["ticket", "profile"] }, ticketField: { type: "string" }, required: { type: "boolean" } } } },
-      steps: { type: "array", items: { type: "object", additionalProperties: false, required: ["op", "selector", "valueOrLabel", "text"],
-        properties: { op: { type: "string", enum: ["fill", "click", "clickText", "selectOption", "human_captcha", "final"] }, selector: { type: "string" }, valueOrLabel: { type: "string" }, text: { type: "string" } } } },
-      signals: { type: "array", items: { type: "object", additionalProperties: false, required: ["kind", "match"],
-        properties: { kind: { type: "string", enum: ["success", "pending", "rejected", "already_invoiced", "needs_registration"] }, match: { type: "string" } } } },
-      gates: { type: "object", additionalProperties: false, required: ["accountRequired", "captcha", "savedDataSource", "singleClickEmits"],
-        properties: { accountRequired: { type: "boolean" }, captcha: { type: "boolean" }, savedDataSource: { type: "boolean" }, singleClickEmits: { type: "boolean" } } },
-      notes: { type: "string" },
-    },
-  };
+  const schema = kitRecipeSchema();
   const system = `Eres un explorador de portales de facturacion mexicanos. Recibes el estado de la pagina inicial de un portal (texto visible + campos con su selector "hint" + botones/enlaces) y debes proponer una RECETA estructurada y conservadora para llenarlo. Emite SELECTORES usando SIEMPRE el "hint" de CAMPOS_FORMULARIO (es CSS válido y estable); el texto y la captura son para ENTENDER, no para inventar selectores. Marca como 'final' el boton que EMITE la factura (UNO solo). Si la pagina sugiere un CAPTCHA/desafío que una PERSONA podria pasar en la sesion en vivo: NO lo resuelvas — usa un step op:"human_captcha" en ese punto y marca gates.captcha=true; un bloqueo DURO (403/login/error del portal) es wall. La receta sera validada y probada en ENSAYO; eres propenso a errar, así que se explicito y minimo.
 
 REGLA DE PROPIEDAD DE DATOS (obligatoria) para cada campo de la receta:
@@ -808,12 +793,19 @@ function buildFields(proposed, isClientIdentity) {
   for (const f of (proposed.fields || [])) {
     const key = String(f.key || "");
     if (!FIELD_NAME_RE.test(key)) continue; // descarta claves basura (p. ej. "01-Dec-26")
-    const from = isClientIdentity(key) ? "profile" : f.from;
-    byKey.set(key, {
+    const from = isClientIdentity(key) ? "profile" : (f.from === "profile" ? "profile" : "ticket");
+    const er = (f.expectedRepresentation && typeof f.expectedRepresentation === "object" && !Array.isArray(f.expectedRepresentation)) ? f.expectedRepresentation : undefined;
+    // El contrato (o un transform explícito) manda; por defecto NADA se aplica (IDs alfanuméricos se preservan).
+    const transforms = Array.isArray(f.transforms) && f.transforms.length ? f.transforms : deriveTransformsFromContract(er, key, from);
+    const pattern = (f.pattern && String(f.pattern)) || derivePatternFromContract(er);
+    const field = {
       key, portalLabel: f.portalLabel || key, required: f.required !== false,
       sources: [{ from, field: f.ticketField || key }],
-      transforms: from === "profile" && /rfc/i.test(key) ? ["upper", "trim"] : /ticket/i.test(key) ? ["digits"] : [],
-    });
+    };
+    if (transforms.length) field.transforms = transforms;
+    if (pattern) field.pattern = pattern;
+    if (er) field.expectedRepresentation = er;
+    byKey.set(key, field);
   }
   // placeholders usados en los steps (solo nombres de campo válidos)
   const used = new Set();
@@ -825,7 +817,7 @@ function buildFields(proposed, isClientIdentity) {
   for (const key of used) {
     if (byKey.has(key)) continue;
     const from = isClientIdentity(key) ? "profile" : "ticket";
-    byKey.set(key, { key, portalLabel: key, required: true, sources: [{ from, field: key }], transforms: from === "profile" && /rfc/i.test(key) ? ["upper", "trim"] : /ticket/i.test(key) ? ["digits"] : [] });
+    byKey.set(key, { key, portalLabel: key, required: true, sources: [{ from, field: key }] });
   }
   return [...byKey.values()];
 }
