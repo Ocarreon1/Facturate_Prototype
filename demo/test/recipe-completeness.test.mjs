@@ -46,8 +46,8 @@ test("COMPLETA con más de un final → rechaza", () => {
   assert.equal(validateRecipe(r).ok, false);
 });
 
-test("sin señal de éxito → rechaza (completa requiere >=1 éxito)", () => {
-  assert.equal(validateRecipe(base({ signals: [] })).ok, false);
+test("sin señal de éxito → ahora es completa (la señal solo se ve tras emitir)", () => {
+  assert.equal(validateRecipe(base({ signals: [] })).ok, true);
 });
 
 test("recipeCompleteness clasifica completa vs parcial vs nada", () => {

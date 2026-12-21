@@ -213,8 +213,13 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
           const ok = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return false; e.click(); return true;})()`).catch(() => false);
           if (!ok) { out.status = "failed"; out.message = "No existe el botón final " + s.selector; return out; }
         } else {
-          const clicked = await session.evaluate(buildClickTextExpr(s.text)).catch(() => false);
-          if (!clicked) { out.status = "failed"; out.message = "No se encontró el botón final '" + s.text + "'"; return out; }
+          const candidates = [s.text, "emitir", "generar", "timbrar", "enviar", "confirmar"].filter(Boolean);
+          let clicked = false;
+          for (const t of candidates) {
+            clicked = await session.evaluate(buildClickTextExpr(t)).catch(() => false);
+            if (clicked) { s.text = t; break; }
+          }
+          if (!clicked) { out.status = "failed"; out.message = "No se encontró el botón final (probe: " + candidates.join(", ") + ")"; return out; }
         }
         await sleep(3500); note("final", "ok", s.selector || s.text); continue;
       }

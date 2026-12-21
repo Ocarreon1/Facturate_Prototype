@@ -96,7 +96,8 @@ export function recipeCompleteness(recipe) {
   const successSignals = (recipe?.signals || []).filter(s => s && s.kind === "success").length;
   const hasPause = steps.some(isHumanGateStep);
   const flaggedPartial = recipe?.partial === true;
-  const complete = fields >= 1 && finals === 1 && successSignals >= 1;
+  // complete = fields + UN final (el clic de emision). La senal de exito solo se ve DESPUES de emitir, no se exige.
+  const complete = fields >= 1 && finals === 1;
   const partial = finals === 0 && (hasPause || (fields >= 1 && flaggedPartial));
   return { fields, finals, successSignals, hasPause, flaggedPartial, complete, partial };
 }

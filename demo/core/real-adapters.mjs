@@ -854,16 +854,21 @@ export function finalizeRecipeFromProposal(proposed, host, entryUrl, ticket, isC
   for (const s of stepsIn) { const step = mapProposalStep(s); if (step) mapped.push(step); }
 
   // dedup por control + exactamente un `final` (el motor conserva el último).
-  const steps = dedupRecipeSteps([{ op: "goto", url: entryUrl }, ...extraGotos, ...mapped, { op: "result", timeoutMs: 6000 }]);
+  const fields = buildFields(p, isClientIdentity);
+  let steps = dedupRecipeSteps([{ op: "goto", url: entryUrl }, ...extraGotos, ...mapped, { op: "result", timeoutMs: 6000 }]);
   const hasFinal = steps.some(s => s.op === "final");
   const hasPause = steps.some(isHumanGateStep);
+  const lastReal = steps.length >= 2 ? steps[steps.length - 2] : null;
+  if (!hasFinal && fields.length >= 1 && !(lastReal && isHumanGateStep(lastReal))) {
+    steps = [...steps.slice(0, -1), { op: "final", text: "facturar" }, steps[steps.length - 1]];
+  }
 
   return {
     id: host || "portal", version: 1, status: "draft",
     name: p.name || `Portal ${host} (explorado)`,
     match: { hosts, brands: [String(ticket?.merchant || "")], issuerRfcs: [String(ticket?.merchantRfc || "")].filter(Boolean) },
     entryUrl, allowedHosts: hosts,
-    fields: buildFields(p, isClientIdentity),
+    fields,
     steps,
     signals: (p.signals || []).map((s, i) => ({ id: `s${i}`, kind: s.kind, match: s.match, message: s.match })),
     gates: { ...(p.gates || {}) },
