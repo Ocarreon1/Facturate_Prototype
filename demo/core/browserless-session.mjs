@@ -141,6 +141,8 @@ export class BrowserlessSession {
     this.targetId = tid;
     const att = await this.send("Target.attachToTarget", { targetId: tid, flatten: true });
     this.sessionId = att.sessionId;
+    await this.send("Page.enable", {}, this.sessionId).catch(() => {});
+    await this.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }, this.sessionId).catch(() => {});
     return this.sessionId;
   }
 
