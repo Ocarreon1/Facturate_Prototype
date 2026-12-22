@@ -630,7 +630,24 @@ export class Orchestrator {
         if (sub.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", "Solicitud enviada. El portal confirmó: " + sub.message); }
         else if (sub.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
         else if (sub.status === "needs_human" || sub.status === "needs_captcha") { job.state = sub.status; job.mode = "submit"; this._ev(job, "puerta", "Puerta en el envío (misma sesión): la persona la resuelve y se reanuda."); }
-        else { job.state = "detenida"; this._ev(job, "envio", "Envío detenido: " + sub.status + " — " + (sub.message || "")); }
+        else {
+          job.state = "detenida";
+          this._ev(job, "envio", "Envío falló: " + sub.message + ". Se intenta reparar la receta.");
+          try {
+            const repaired = await repairRecipeReal({ recipe: trusted, error: sub, env: this._envFor(job) });
+            const v = validateRecipe(repaired);
+            if (v.ok) {
+              this.store.put(repaired);
+              this._ev(job, "envio", "Receta reparada. Re-intentando el envío...");
+              const sub2 = await this._runPhase(job, { recipe: repaired, mode: "submit", startIndex: 0 });
+              job.submission = sub2;
+              if (sub2.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", "Solicitud enviada. El portal confirmó: " + sub2.message); }
+              else if (sub2.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
+              else if (sub2.status === "needs_captcha" || sub2.status === "needs_human") { job.state = sub2.status; job.mode = "submit"; this._ev(job, "puerta", "Puerta en el envío reparado: la persona la resuelve y se reanuda."); }
+              else { job.state = "detenida"; this._ev(job, "envio", "Envío detenido (tras reparar): " + sub2.status + " — " + (sub2.message || "")); }
+            } else { this._ev(job, "envio", "Reparación inválida: " + v.errors.join("; ")); }
+          } catch (e2) { this._ev(job, "envio", "Reparación falló: " + e2.message); }
+        }
       } catch (e) { this._ev(job, "envio", "Envio automatico fallo: " + e.message); }
       await this._closeSession(job);
       return this.publicJob(job);

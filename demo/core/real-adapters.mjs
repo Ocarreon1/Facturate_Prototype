@@ -922,7 +922,7 @@ function mapProposalStep(s) {
     case "human_captcha": case "captcha":
       return { op: "human_captcha", until: s.until || (s.text ? { text: s.text } : undefined), input: s.selector || undefined, image: s.valueOrLabel ?? s.value ?? undefined, submit: s.submit || undefined };
     case "clickText": return { op: "clickText", text: s.text };
-    case "selectOption": return { op: "selectOption", selector: s.selector, label: FIELD_NAME_RE.test(String(s.valueOrLabel || "")) ? `{{${s.valueOrLabel}}}` : (s.valueOrLabel || s.text || "") };
+    case "selectOption": { const label = FIELD_NAME_RE.test(String(s.valueOrLabel || "")) ? `{{${s.valueOrLabel}}}` : (s.valueOrLabel || s.text || ""); if (!label) return null; return { op: "selectOption", selector: s.selector, label }; }
     case "fill": {
       const name = String(s.valueOrLabel ?? "").replace(/^\{\{|\}\}$/g, "").trim();
       if (!FIELD_NAME_RE.test(name)) return null; // valor literal → se rechaza
