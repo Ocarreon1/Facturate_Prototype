@@ -230,7 +230,7 @@ SEPARACION CRITICA — IDENTIFICADORES DE FACTURACION vs. VOUCHER BANCARIO / DE 
 - paymentReference: Referencia / Ref. Financiera / Autorizacion del voucher de tarjeta; null si no hay.
 
 PORTAL Y TEXTO:
-- portalUrl: SOLO la liga de facturacion (NO encuestas, NO redes sociales); null si no hay.
+- portalUrl: la URL o dominio de facturacion del ticket (p. ej. www.factura.com.mx, facturacion.tienda.com). Si aparece CUALQUIER URL/dominio impreso - aunque sea corto, sin http:// o www - devuelvelo AQUI (anteponiendo https:// si no lo trae). NO lo dejes null si hay una URL/dominio visible; solo null si de verdad no hay ninguna.
 - receiptText: transcripcion breve de lineas relevantes (encabezado, sucursal, direccion, identificadores, digitos de codigo de barras, fecha/hora, total, liga de facturacion; sin datos de tarjeta/voucher).
 - clientDataFound: resumen si viste datos fiscales de un cliente, o "" si no hay. readable=false si no se puede leer.`;
 
