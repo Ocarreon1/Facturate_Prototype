@@ -18,7 +18,7 @@ export const mode = (env) => (env && env.PROMOTION_THRESHOLD === "produccion" ? 
 //   • Datos del NEGOCIO (emisor): razón social/RFC del comercio, sucursal y su
 //     domicilio. Su fuente es el TICKET. NUNCA el perfil.
 // Un campo con nombre ambiguo (p. ej. «rfc») DEBE declarar de quién es.
-export const CLIENT_DATA_FIELDS = ["clientRfc", "clientName", "clientPostalCode", "clientAddress", "clientRegime", "clientEmail", "rfc", "legalName", "postalCode", "taxRegime", "email", "receptorRfc", "receptorName"];
+export const CLIENT_DATA_FIELDS = ["clientRfc", "clientName", "clientPostalCode", "clientAddress", "clientRegime", "clientEmail", "rfc", "legalName", "postalCode", "taxRegime", "cfdiUse", "email", "receptorRfc", "receptorName"];
 export const BUSINESS_DATA_FIELDS = ["merchant", "merchantRfc", "merchantAddress", "branchName", "branchAddress", "issuerRfc", "issuerName", "store", "storeNumber"];
 
 /**
@@ -401,7 +401,10 @@ export function defaultExpectedRepresentation() {
 /** Deriva transforms deterministas a partir del contrato. Por defecto: NADA (preservar). */
 export function deriveTransformsFromContract(er, key, from) {
   const t = [];
-  if (from === "profile" && /rfc/i.test(String(key || ""))) t.push("upper", "trim");
+  const k = String(key || "");
+  if (from === "profile" && /rfc/i.test(k)) t.push("upper", "trim");
+  if (from === "profile" && /regimen|taxregime/i.test(k)) t.push("catalog:regimenFiscal");
+  if (from === "profile" && /cfdiuse|usocfdi/i.test(k)) t.push("catalog:usoCFDI");
   // El contrato NO obliga a "digits" por defecto: IDs alfanuméricos (WD196350, FBEC95A6) se preservan.
   return t;
 }
