@@ -115,6 +115,8 @@
           <button class="ghost hidden" id="btnGate">Persona resolvió la puerta</button>
           <button class="ghost hidden" id="btnApprove">Aprobar receta</button>
           <button class="primary hidden" id="btnSubmit">Enviar solicitud (1 clic final)</button>
+          <button class="primary hidden" id="btnVerifyYes">Sí, llegó la factura</button>
+          <button class="ghost hidden" id="btnVerifyNo">No llegó (corregir con Sonnet)</button>
         </div>
         <div class="muted" id="actionNote" style="font-size:12.5px;margin-top:10px"></div>
       </div>
@@ -161,6 +163,10 @@
           <div class="muted" style="font-size:12px;margin-top:8px">Haz solo lo que pida la puerta. El navegador es el MISMO que siguió con la receta: al continuar, Factúrate retoma justo después y no recarga la página.</div>
         </div>
         <div id="fallbackBanner" class="banner alert hidden"></div>
+        <div id="verifyBanner" class="banner hidden">
+          <h3 style="margin:0 0 6px;font-size:15px">✅ Envío pendiente de verificación</h3>
+          <div class="muted" style="font-size:13px">El clic final ya se dio. Revisa tu correo: <b>¿llegó la factura?</b> El motor no puede ver tu buzón, así que tú confirmas.</div>
+        </div>
 
         <div class="ev" id="events"></div>
         <div class="log" id="log"><div class="l muted">Aquí verás cada paso del motor en vivo.</div></div>
@@ -237,7 +243,7 @@ function stageIdx(job){
   if(s==="propuesta_pendiente_confirmar"||s==="confirmada"||s==="requiere_revision_humana"||s==="canal_manual"||s==="rechazada") return 1;
   if(s==="ensayando"||s==="ensayada"||s==="listo_para_aprobar"||s==="promovida"||s==="enviando") return 2;
   if(s==="needs_human"||s==="needs_captcha") return 3;
-  if(s==="enviada"||s==="incierta"||s==="detenida") return 2;
+  if(s==="enviada"||s==="incierta"||s==="detenida"||s==="pending_verification") return 2;
   return job.discoveryPath?1:0;
 }
 
@@ -310,6 +316,9 @@ function render(){
   $("btnGate").classList.toggle("hidden", !(s==="requiere_persona"||s==="requiere_registro"));
   $("btnApprove").classList.toggle("hidden", !(s==="listo_para_aprobar" || s==="ensayada"));
   $("btnSubmit").classList.toggle("hidden", s!=="promovida" && s!=="enviando");
+  $("btnVerifyYes").classList.toggle("hidden", s!=="pending_verification");
+  $("btnVerifyNo").classList.toggle("hidden", s!=="pending_verification");
+  $("verifyBanner").classList.toggle("hidden", s!=="pending_verification");
   let note="";
   if(!CURRENT) note="Sube una foto y pulsa «Leer ticket y arrancar».";
   else if(s==="propuesta_pendiente_confirmar") note="Sonnet 5 propuso una ruta + receta. Confírmala como backend para continuar.";
@@ -319,7 +328,8 @@ function render(){
   else if(s==="requiere_revision_humana"||s==="canal_manual") note="El caso se envió a revisión humana (fallback). Ver mensaje al cliente.";
   else if(s==="ensayada") note="Ensayo terminado SIN emitir (receta incompleta o con desajustes).";
   else if(s==="promovida") note="Receta promovida. El envío real es un solo clic final.";
-  else if(s==="enviada") note="Enviada. El portal confirmó con su propio texto.";
+  else if(s==="enviada") note="Enviada (verificada por ti). El portal confirmó con su propio texto.";
+  else if(s==="pending_verification") note="El clic final ya se dio. Revisa tu correo: ¿llegó la factura? Responde Sí/No.";
   $("actionNote").textContent=note;
 }
 
@@ -395,6 +405,8 @@ $("btnHumanDone").onclick=async()=>{
 };
 $("btnApprove").onclick=async()=>{ await withJob(await api("/api/approve",{jobId:CURRENT.id})); };
 $("btnSubmit").onclick=async()=>{ if(!confirm("Esto da el clic final y EMITE la factura. ¿Seguro?")) return; await withJob(await api("/api/submit-real",{jobId:CURRENT.id})); };
+$("btnVerifyYes").onclick=async()=>{ await withJob(await api("/api/verify",{jobId:CURRENT.id,arrived:true})); };
+$("btnVerifyNo").onclick=async()=>{ if(!confirm("Esto corrige la receta con Sonnet (la factura no llegó). ¿Confirmas?")) return; await withJob(await api("/api/verify",{jobId:CURRENT.id,arrived:false})); };
 
 (async()=>{ STATE=await api("/api/state"); render(); })();
 </script>

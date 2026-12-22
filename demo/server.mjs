@@ -89,6 +89,12 @@ const server = http.createServer(async (req, res) => {
       try { return json(res, { job: await orch.submitReal(jobId), store: orch.publicStore() }); }
       catch (e) { return json(res, { error: e.message }, 409); }
     }
+    if (p === "/api/verify" && req.method === "POST") {
+      // La persona confirma si la factura llegó a su correo (Sí/No). "No" → feedback a Sonnet.
+      const { jobId, arrived } = await readBody(req);
+      try { return json(res, { job: await orch.verifySubmission(jobId, { arrived: Boolean(arrived), by: "persona (demo)" }), store: orch.publicStore() }); }
+      catch (e) { return json(res, { error: e.message }, 409); }
+    }
     if (p === "/api/confirm" && req.method === "POST") {
       const { jobId, by } = await readBody(req);
       try { return json(res, { job: await orch.confirmProposedPath(jobId, { by: by || "responsable (backend)" }), store: orch.publicStore() }); }

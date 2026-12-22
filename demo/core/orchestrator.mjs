@@ -6,7 +6,7 @@ import { RecipeStore, demoSeed } from "./store.mjs";
 import { resolveMerchant } from "./resolver.mjs";
 import { computeValues, runRecipe } from "./executor.mjs";
 import { readTicket, explorePortal } from "./ai-roles.mjs";
-import { readTicketReal, discoverAndProposeRecipe, createBrowserlessRealPort, createSessionDiscovery, repairRecipeReal } from "./real-adapters.mjs";
+import { readTicketReal, discoverAndProposeRecipe, createBrowserlessRealPort, createSessionDiscovery, repairRecipeReal, repairAfterManualVerify } from "./real-adapters.mjs";
 import { decodeQr } from "./qr-decode.mjs";
 import { runRecipeReal } from "./executor-real.mjs";
 import { BrowserlessSession } from "./browserless-session.mjs";
@@ -272,9 +272,7 @@ export class Orchestrator {
       this._ev(job, "puerta", `${gateLabel(out.gateType || "captcha")} en el envío: la persona lo resuelve en la sesión en vivo (${out.liveUrl || "sin enlace"}). No se emitió nada.`);
       return this.publicJob(job);
     }
-    if (out.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", `Solicitud enviada. El portal confirmó: ${out.message}`); }
-    else if (out.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
-    else { job.state = "detenida"; this._ev(job, "envio", `Envío detenido: ${out.status} — ${out.message}`); }
+    this._finalizeSubmission(job, out);
     await this._closeSession(job);
     return this.publicJob(job);
   }
@@ -425,9 +423,7 @@ export class Orchestrator {
       job.submission = out;
       if (out.status === "needs_captcha") return this._afterPhase(job, out, { mode: "submit" });
       if (out.status === "needs_human") return this._afterPhase(job, out, { mode: "submit" });
-      if (out.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", `Solicitud enviada. El portal confirmó: ${out.message}`); }
-      else if (out.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
-      else { job.state = "detenida"; this._ev(job, "envio", `Envío detenido: ${out.status} — ${out.message}`); }
+      this._finalizeSubmission(job, out);
       await this._closeSession(job);
       return this.publicJob(job);
     }
@@ -627,9 +623,8 @@ export class Orchestrator {
       try {
         const sub = await this._runPhase(job, { recipe: trusted, mode: "submit", startIndex });
         job.submission = sub;
-        if (sub.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", "Solicitud enviada. El portal confirmó: " + sub.message); }
-        else if (sub.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
-        else if (sub.status === "needs_human" || sub.status === "needs_captcha") { job.state = sub.status; job.mode = "submit"; this._ev(job, "puerta", "Puerta en el envío (misma sesión): la persona la resuelve y se reanuda."); }
+        if (sub.status === "needs_human" || sub.status === "needs_captcha") { job.state = sub.status; job.mode = "submit"; this._ev(job, "puerta", "Puerta en el envío (misma sesión): la persona la resuelve y se reanuda."); }
+        else if (sub.status === "submitted" || sub.status === "uncertain") { this._finalizeSubmission(job, sub); }
         else {
           job.state = "detenida";
           this._ev(job, "envio", "Envío falló: " + sub.message + ". Se intenta reparar la receta.");
@@ -641,9 +636,8 @@ export class Orchestrator {
               this._ev(job, "envio", "Receta reparada. Re-intentando el envío...");
               const sub2 = await this._runPhase(job, { recipe: repaired, mode: "submit", startIndex });
               job.submission = sub2;
-              if (sub2.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", "Solicitud enviada. El portal confirmó: " + sub2.message); }
-              else if (sub2.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
-              else if (sub2.status === "needs_captcha" || sub2.status === "needs_human") { job.state = sub2.status; job.mode = "submit"; this._ev(job, "puerta", "Puerta en el envío reparado: la persona la resuelve y se reanuda."); }
+              if (sub2.status === "needs_captcha" || sub2.status === "needs_human") { job.state = sub2.status; job.mode = "submit"; this._ev(job, "puerta", "Puerta en el envío reparado: la persona la resuelve y se reanuda."); }
+              else if (sub2.status === "submitted" || sub2.status === "uncertain") { this._finalizeSubmission(job, sub2); }
               else { job.state = "detenida"; this._ev(job, "envio", "Envío detenido (tras reparar): " + sub2.status + " — " + (sub2.message || "")); }
             } else { this._ev(job, "envio", "Reparación inválida: " + v.errors.join("; ")); }
           } catch (e2) { this._ev(job, "envio", "Reparación falló: " + e2.message); }
@@ -693,6 +687,69 @@ export class Orchestrator {
     return this.publicJob(job);
   }
 
+  /**
+   * Después del clic final, en vez de dar por terminado el envío, se pide a la persona que
+   * VERIFIQUE en su correo si la factura llegó (el motor no puede ver el buzón). Enviado o
+   * incierto → "pending_verification" (Sí/No). Cualquier otro → "detenida".
+   */
+  _finalizeSubmission(job, out) {
+    job.submission = out;
+    if (out.status === "submitted" || out.status === "uncertain") {
+      job.state = "pending_verification";
+      this._ev(job, "envio", out.status === "submitted"
+        ? `Solicitud enviada (${out.message}). ¿Llegó la factura a tu correo?`
+        : "Resultado incierto (no se vio confirmación). ¿Llegó la factura a tu correo?");
+    } else {
+      job.state = "detenida";
+      this._ev(job, "envio", `Envío detenido: ${out.status} — ${out.message}`);
+    }
+  }
+
+  /**
+   * Verificación humana del envío (Sí/No). "Sí" → enviada (y se cuenta como éxito). "No" → se
+   * degrada la receta y se devuelve el feedback a Sonnet (repairAfterManualVerify) para corregir
+   * el paso `final` o la señal de éxito, y se deja en "confirmada" para re-ensayar.
+   */
+  async verifySubmission(jobId, { arrived, by = "persona" } = {}) {
+    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
+    if (job.state !== "pending_verification") throw new Error("Este trabajo no está esperando verificación del envío.");
+    job.verification = { arrived: Boolean(arrived), by, at: nowIso() };
+    if (arrived) {
+      job.state = "enviada";
+      const recipe = this.store.get(job.recipeId);
+      if (recipe) {
+        const r = { ...recipe, evidence: { ...(recipe.evidence || {}), successCount: (recipe.evidence?.successCount || 0) + 1 } };
+        this.store.put(r);
+      }
+      this._ev(job, "envio", `${by} confirmó que la factura SÍ llegó. Envío verificado (no se reintenta).`);
+      return this.publicJob(job);
+    }
+    const recipe = this.store.get(job.recipeId);
+    if (recipe) this.store.put(demoteOnFailure(recipe, { at: nowIso(), reason: "La factura no llegó (verificación humana)." }));
+    this._ev(job, "envio", `${by} confirmó que la factura NO llegó. Se corrige la receta con Sonnet (feedback).`);
+    try {
+      const repaired = await repairAfterManualVerify({ recipe, outcome: job.submission, env: this._envFor(job) });
+      const v = validateRecipe(repaired);
+      if (v.ok) {
+        this.store.put(repaired);
+        job.recipeId = repaired.id;
+        job.state = "confirmada";
+        this._ev(job, "envio", `Receta corregida por Sonnet (${repaired.id}). Vuelve a ensayar para re-promover y re-enviar.`);
+      } else {
+        job.state = "requiere_revision_humana";
+        job.clientMessage = "Recibimos tu solicitud, pero hubo un problema con la emisión. Lo estamos revisando; te avisamos.";
+        job.internalAlert = { needsLookInto: true, at: nowIso(), reason: "Reparación tras verificación inválida: " + v.errors.join("; "), recipeId: recipe?.id || null };
+        this._ev(job, "fallback", `Reparación tras verificación inválida: ${v.errors.join("; ")}.`);
+      }
+    } catch (e) {
+      job.state = "requiere_revision_humana";
+      job.clientMessage = "Recibimos tu solicitud, pero hubo un problema con la emisión. Lo estamos revisando; te avisamos.";
+      job.internalAlert = { needsLookInto: true, at: nowIso(), reason: "Reparación tras verificación falló: " + e.message, recipeId: recipe?.id || null };
+      this._ev(job, "fallback", `Reparación tras verificación falló: ${e.message}.`);
+    }
+    return this.publicJob(job);
+  }
+
   publicJob(job) {
     const recipe = job.recipeId ? this.store.get(job.recipeId) : null;
     return {
@@ -707,9 +764,10 @@ export class Orchestrator {
       promotion: job.promotion || (recipe ? promotionStatus(recipe, this.env) : null),
       match: job.match, gate: job.gate || null,
       captcha: job.captcha || null,
-      steps: job.rehearsal?.log?.slice(-40) || [],
+      steps: (job.submission?.log?.length ? job.submission.log : (job.rehearsal?.log || [])).slice(-40),
       result: job.rehearsal ? { status: job.rehearsal.status, message: job.rehearsal.message, mismatches: job.rehearsal.mismatches } : null,
       submission: job.submission ? { status: job.submission.status, message: job.submission.message, reference: job.submission.reference } : null,
+      verification: job.verification || null,
       events: this.events.filter(e => e.jobId === job.id),
       threshold: this.threshold(),
     };

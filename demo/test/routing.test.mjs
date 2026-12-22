@@ -38,7 +38,7 @@ test("router: receta TRUSTED → ensaya SIN Sonnet (no descubre)", async () => {
   await o._rehearseRealKnown(job, { recipe: o.store.get("x.test"), ticket, profile });
   assert.equal(calls.discover, 0, "no debe llamar a Sonnet cuando la receta es confiable");
   assert.equal(calls.phase, 2, "ensaya y envia (rehearse + submit) sin Sonnet");
-  assert.equal(job.state, "enviada");
+  assert.equal(job.state, "pending_verification");
 });
 
 test("router: receta TRUSTED que FALLA → degrada y ESCALA a Sonnet (descubrimiento)", async () => {
