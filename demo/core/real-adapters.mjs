@@ -1099,7 +1099,7 @@ export function createSessionDiscovery(session) {
 
   const nav = {
     async state(url) {
-      if (url) await session.navigate(url);
+      // NO re-navegar: la sesion viva YA esta en la pagina correcta (la persona paso la puerta ahi). Re-navegar re-dispararia el reto Cloudflare y ocultaria el formulario.
       await new Promise(r => setTimeout(r, 1600));
       let state;
       try { state = JSON.parse(await session.evaluate(snapExpr)); }
