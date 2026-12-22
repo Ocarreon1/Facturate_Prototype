@@ -35,8 +35,13 @@ export function computeValues(recipe, ticket, profile) {
       if (Object.prototype.hasOwnProperty.call(ctp, canon)) value = ctp[canon];
       else if (Object.prototype.hasOwnProperty.call(ctp, canon.toUpperCase())) value = ctp[canon.toUpperCase()];
       if (Array.isArray(er.allowedValues) && er.allowedValues.length) {
-        const ok = er.allowedValues.some(a => String(typeof a === "string" ? a : a.value) === String(value));
-        if (!ok) { missing.push(`${f.portalLabel} (valor fuera de los permitidos)`); value = null; }
+        const vals = er.allowedValues.map(a => String(typeof a === "string" ? a : a.value));
+        const norm = (s) => String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+        const vn = norm(value);
+        let hit = vals.find(a => norm(a) === vn);
+        if (hit == null) hit = vals.find(a => norm(a).includes(vn) || vn.includes(norm(a)));
+        if (hit != null) value = hit;
+        else { missing.push(`${f.portalLabel} (valor fuera de los permitidos)`); value = null; }
       }
     }
     if (f.pattern && value != null && !new RegExp(f.pattern).test(String(value))) { missing.push(`${f.portalLabel} (no cumple formato)`); value = null; }
