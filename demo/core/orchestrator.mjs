@@ -376,7 +376,7 @@ export class Orchestrator {
         }
         return await this._discoverReal(job, { read: job.ticket, profile: job.profile, exploreModel: this.env.ANTHROPIC_EXPLORE_MODEL });
       }
-      if (out.status === "ready") return await this._promoteAndSubmit(job, recipe, out);
+      if (out.status === "ready") return await this._promoteAndSubmit(job, recipe, out, out.stepIndex ?? 0);
       job.state = "ensayada";
       this._ev(job, "ensayo", `Ensayo real: ${out.status} — ${out.message}${(out.mismatches || []).length ? " · desajustes: " + out.mismatches.map(m => m.selector).join(", ") : ""}`);
       if (out.status === "uncertain") {
@@ -457,7 +457,7 @@ export class Orchestrator {
       } catch (e) { this._ev(job, "exploracion", `Extensión tras puerta falló: ${e.message}`); }
     }
 
-    return await this._promoteAndSubmit(job, currentRecipe, out);
+    return await this._promoteAndSubmit(job, currentRecipe, out, start);
   }
 
   /** Alias histórico: la persona dice "ya lo resolví" tras un CAPTCHA. Delega en resumeHuman. */
@@ -611,7 +611,7 @@ export class Orchestrator {
     return this.publicJob(job);
   }
 
-  async _promoteAndSubmit(job, recipe, out) {
+  async _promoteAndSubmit(job, recipe, out, startIndex = 0) {
     const clean = out.status === "ready" && (out.mismatches || []).length === 0;
     const updated = recordRehearsal(recipe, { clean, at: nowIso() });
     this.store.put(updated);
@@ -620,10 +620,18 @@ export class Orchestrator {
     if (promo.eligible) {
       const trusted = { ...updated, status: "trusted" };
       this.store.put(trusted);
-      this._ev(job, "promocion", "Receta PROMOVIDA automaticamente (sin aprobacion). Enviando...");
+      this._ev(job, "promocion", "Receta PROMOVIDA automaticamente (sin aprobacion). Enviando en la MISMA sesion...");
       job.state = "promovida";
+      try {
+        const sub = await this._runPhase(job, { recipe: trusted, mode: "submit", startIndex });
+        job.submission = sub;
+        if (sub.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", "Solicitud enviada. El portal confirmó: " + sub.message); }
+        else if (sub.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }
+        else if (sub.status === "needs_human" || sub.status === "needs_captcha") { job.state = sub.status; job.mode = "submit"; this._ev(job, "puerta", "Puerta en el envío (misma sesión): la persona la resuelve y se reanuda."); }
+        else { job.state = "detenida"; this._ev(job, "envio", "Envío detenido: " + sub.status + " — " + (sub.message || "")); }
+      } catch (e) { this._ev(job, "envio", "Envio automatico fallo: " + e.message); }
       await this._closeSession(job);
-      try { return await this.submitReal(job.id); } catch (e) { this._ev(job, "envio", "Envio automatico fallo: " + e.message); return this.publicJob(job); }
+      return this.publicJob(job);
     }
     job.state = "ensayada";
     this._ev(job, "ensayo", clean ? "Ensayo real limpio." : "Ensayo real: " + out.status + " — " + (out.message || "desajustes"));

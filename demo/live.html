@@ -111,7 +111,7 @@
         <h2>2 · Acciones (backend / persona)</h2>
         <div class="row" style="flex-direction:column;align-items:stretch;gap:10px">
           <button class="accent2 hidden" id="btnConfirm">Confirmar ruta propuesta (backend)</button>
-          <button class="primary hidden" id="btnRehearse">Ensayo (llena, NO emite)</button>
+          <button class="primary hidden" id="btnRehearse">Ejecutar (llena y EMITE)</button>
           <button class="ghost hidden" id="btnGate">Persona resolvió la puerta</button>
           <button class="ghost hidden" id="btnApprove">Aprobar receta</button>
           <button class="primary hidden" id="btnSubmit">Enviar solicitud (1 clic final)</button>
@@ -313,11 +313,11 @@ function render(){
   let note="";
   if(!CURRENT) note="Sube una foto y pulsa «Leer ticket y arrancar».";
   else if(s==="propuesta_pendiente_confirmar") note="Sonnet 5 propuso una ruta + receta. Confírmala como backend para continuar.";
-  else if(s==="confirmada") note="Ruta confirmada. Lanza un ensayo (llena el portal real, NO emite).";
+  else if(s==="confirmada") note="Ruta confirmada. Lanza el ensayo: si queda limpio, se promueve y EMITE sola.";
   else if(s==="needs_human") note="El portal pide algo que solo tú puedes hacer. Hazlo en la ventana de la sesión en vivo y pulsa «Ya lo hice — continuar».";
   else if(s==="needs_captcha") note="CAPTCHA: resuélvelo en la ventana de la sesión en vivo y pulsa «Ya lo resolví — continuar».";
   else if(s==="requiere_revision_humana"||s==="canal_manual") note="El caso se envió a revisión humana (fallback). Ver mensaje al cliente.";
-  else if(s==="ensayada") note="Ensayo terminado. Revisa el log; si quedó limpio, promueve y envía.";
+  else if(s==="ensayada") note="Ensayo terminado SIN emitir (receta incompleta o con desajustes).";
   else if(s==="promovida") note="Receta promovida. El envío real es un solo clic final.";
   else if(s==="enviada") note="Enviada. El portal confirmó con su propio texto.";
   $("actionNote").textContent=note;

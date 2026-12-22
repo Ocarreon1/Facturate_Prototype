@@ -186,11 +186,11 @@ test("orchestrator: resumeHuman reanuda la MISMA sesión en el paso siguiente (c
   };
   o.jobs.set(job.id, job);
   let phaseStart = null;
-  o._runPhase = async (j, { startIndex }) => { phaseStart = startIndex; return { status: "ready", finalAttempted: false, mismatches: [], log: [], url: "https://g.test/x" }; };
+  o._runPhase = async (j, { startIndex, mode } = {}) => { phaseStart = startIndex; return mode === "submit" ? { status: "submitted", finalAttempted: true, mismatches: [], log: [], url: "https://g.test/x", message: "ok" } : { status: "ready", finalAttempted: false, mismatches: [], log: [], url: "https://g.test/x" }; };
   o._closeSession = async () => {};
   const out = await o.resumeHuman("j1", { by: "persona" });
   assert.equal(phaseStart, 2, "reanuda en el paso siguiente a la puerta");
-  assert.equal(out.state, "promovida");
+  assert.equal(out.state, "enviada");
 });
 
 test("orchestrator: resumeCaptcha (alias) delega en resumeHuman", async () => {
@@ -201,11 +201,11 @@ test("orchestrator: resumeCaptcha (alias) delega en resumeHuman", async () => {
   const job = { id: "j2", state: "needs_captcha", mode: "rehearse", ticket: { merchant: "X", purchaseDate: "2026-12-01" }, profile: { rfc: "X" }, recipeId: "g.test", pausedStepIndex: 1, session: { fake: true }, keys: null };
   o.jobs.set(job.id, job);
   let phaseStart = null;
-  o._runPhase = async (j, { startIndex }) => { phaseStart = startIndex; return { status: "ready", finalAttempted: false, mismatches: [], log: [], url: "https://g.test/x" }; };
+  o._runPhase = async (j, { startIndex, mode } = {}) => { phaseStart = startIndex; return mode === "submit" ? { status: "submitted", finalAttempted: true, mismatches: [], log: [], url: "https://g.test/x", message: "ok" } : { status: "ready", finalAttempted: false, mismatches: [], log: [], url: "https://g.test/x" }; };
   o._closeSession = async () => {};
   const out = await o.resumeCaptcha("j2", { by: "persona" });
   assert.equal(phaseStart, 2);
-  assert.equal(out.state, "promovida");
+  assert.equal(out.state, "enviada");
 });
 
 // ── clasificación / normalización ────────────────────────────────────────────
