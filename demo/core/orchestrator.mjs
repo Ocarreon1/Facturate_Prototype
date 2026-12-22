@@ -449,9 +449,9 @@ export class Orchestrator {
         const disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: out.url, ticket: job.ticket, profile: job.profile, env: this._envFor(job), model: this.env.ANTHROPIC_EXPLORE_MODEL });
         this._ev(job, "descubrimiento", `Continuación recorrida: ${disc.path.join(" → ")}`);
         if (disc.recipe && disc.recipe.steps.some(s => s.op !== "goto")) {
-          const extended = injectFinalStep(extendRecipe(currentRecipe, disc.recipe, out.url));
+          const extended = injectFinalStep(extendRecipe(currentRecipe, disc.recipe, out.url), true);
           const v = validateRecipe(extended);
-          if (v.ok) { this.store.put(extended); currentRecipe = this.store.get(currentRecipe.id); this._ev(job, "exploracion", `Receta extendida tras la puerta (${extended.steps.length} pasos).`); }
+          if (v.ok) { this.store.put(extended); currentRecipe = this.store.get(currentRecipe.id); this._ev(job, "exploracion", `Receta extendida tras la puerta (${extended.steps.length} pasos): ${extended.steps.map(s => s.op).join("→")}`); }
           else this._ev(job, "exploracion", `Extensión inválida: ${v.errors.join("; ")}`);
         } else this._ev(job, "exploracion", `No se pudo extender tras la puerta: ${disc.notes || "sin propuesta"}`);
       } catch (e) { this._ev(job, "exploracion", `Extensión tras puerta falló: ${e.message}`); }
@@ -768,10 +768,13 @@ function stepKeys(s) {
  * se queda SOLO con el nuevo (se elimina el viejo del tramo previo).
  */
 function extendRecipe(recipe, page2, landedUrl) {
+  const gateKey = (s) => { if (!s) return null; if (s.op === "human_captcha" || s.op === "captcha") return "captcha"; if (s.op === "human_gate") return s.type || "captcha"; return null; };
   const p2steps = (page2.steps || []).filter(s => s.op !== "goto");
+  const baseGateKeys = new Set((recipe.steps || []).map(gateKey).filter(Boolean));
+  const p2filtered = p2steps.filter(s => !(gateKey(s) && baseGateKeys.has(gateKey(s))));
   let base = (recipe.steps || []).filter((s, i, arr) => !(s.op === "result" && i === arr.length - 1));
   const p2keys = new Set();
-  for (const s of p2steps) for (const k of stepKeys(s)) p2keys.add(k);
+  for (const s of p2filtered) for (const k of stepKeys(s)) p2keys.add(k);
   if (p2keys.size) base = base.filter(s => !stepKeys(s).some(k => p2keys.has(k)));
   const fields = [...(recipe.fields || [])];
   for (const f of page2.fields || []) if (!fields.some(x => x.key === f.key)) fields.push(f);
@@ -781,7 +784,7 @@ function extendRecipe(recipe, page2, landedUrl) {
     version: (recipe.version || 1) + 1,
     status: "draft",
     fields,
-    steps: [...base, ...p2steps, { op: "result", timeoutMs: 6000 }],
+    steps: [...base, ...p2filtered, { op: "result", timeoutMs: 6000 }],
     signals,
     evidence: { ...(recipe.evidence || {}), cleanRehearsals: 0, mismatches: 0, approvals: [] },
     verified: { ...(recipe.verified || {}), what: [...((recipe.verified || {}).what || []), "Extendida a pagina 2 por descubrimiento"] },
