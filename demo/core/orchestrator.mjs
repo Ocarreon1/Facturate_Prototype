@@ -769,7 +769,7 @@ function stepKeys(s) {
  */
 function extendRecipe(recipe, page2, landedUrl) {
   const gateKey = (s) => { if (!s) return null; if (s.op === "human_captcha" || s.op === "captcha") return "captcha"; if (s.op === "human_gate") return s.type || "captcha"; return null; };
-  const p2steps = (page2.steps || []).filter(s => s.op !== "goto");
+  const p2steps = (page2.steps || []).filter(s => s.op !== "goto" && s.op !== "result");
   const baseGateKeys = new Set((recipe.steps || []).map(gateKey).filter(Boolean));
   const p2filtered = p2steps.filter(s => !(gateKey(s) && baseGateKeys.has(gateKey(s))));
   let base = (recipe.steps || []).filter((s, i, arr) => !(s.op === "result" && i === arr.length - 1));

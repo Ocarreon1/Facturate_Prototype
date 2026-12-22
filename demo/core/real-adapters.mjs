@@ -914,7 +914,7 @@ function mapProposalStep(s) {
   if (!s || typeof s !== "object") return null;
   switch (s.op) {
     case "goto": return { op: "goto", url: s.url };
-    case "final": return { op: "final", selector: s.selector || "", text: s.text || "" };
+    case "final": return { op: "final", selector: s.selector || "", text: s.text || (s.selector ? "" : "facturar") };
     case "human_gate": {
       const gateType = HUMAN_GATE_TYPES.includes(s.type) ? s.type : "captcha";
       return { op: "human_gate", type: gateType, message: String(s.message || s.text || "").trim() || defaultGateMessage(gateType), value: String(s.value ?? s.valueOrLabel ?? ""), selector: s.selector || undefined, until: s.until || undefined };
