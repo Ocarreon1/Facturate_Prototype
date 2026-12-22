@@ -458,6 +458,34 @@ Si un campo del portal es el RFC del receptor, declara from="profile". Si es el 
  *
  * `known` = valores para {{placeholders}} (referencia, ticketNumber, total, fecha, rfc, legalName, postalCode, ...).
  */
+/** Reparacion dirigida: corrige una receta que fallo en el ensayo (una llamada a Sonnet con el error incluido). */
+export async function repairRecipeReal({ recipe, error, env, model = "claude-sonnet-5-5" }) {
+  const key = env.ANTHROPIC_API_KEY; if (!key) throw new Error("ANTHROPIC_API_KEY ausente");
+  const schema = kitRecipeSchema();
+  const system = explorerSystemPrompt({ available: (recipe.fields || []).map(f => f.key) });
+  const user = [
+    "CORRIGE ESTA RECETA QUE FALLO EN EL ENSAYO REAL. NO re-descubras el portal: solo ajusta el/los paso(s) que fallaron.",
+    "RECETA ACTUAL (steps): " + JSON.stringify(recipe.steps),
+    "CAMPOS: " + JSON.stringify(recipe.fields),
+    "ERROR DEL ENSAYO: " + String(error.message || ""),
+    "DESAJUSTES: " + JSON.stringify(error.mismatches || []),
+    "LOG DEL ENSAYO: " + JSON.stringify(error.log || []),
+    "Devuelve la receta COMPLETA corregida (mismos campos, steps con selectores/textos que SI existen). Conserva exactamente un op:final. Responde con el JSON de la receta.",
+  ].join("\n");
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST", headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+    signal: AbortSignal.timeout(60_000),
+    body: JSON.stringify({ model, max_tokens: 4000, system, output_config: { format: { type: "json_schema", schema } }, messages: [{ role: "user", content: user }] }),
+  });
+  if (!r.ok) throw new Error(`Anthropic ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j = await r.json();
+  const text = j.content?.find(b => b.type === "text")?.text || "";
+  const proposed = JSON.parse(text);
+  const host = (() => { try { return new URL(recipe.entryUrl).hostname.toLowerCase().replace(/^www\./, ""); } catch { return recipe.id || "portal"; } })();
+  const ticket = { merchant: recipe.match?.brands?.[0] || "", merchantRfc: recipe.match?.issuerRfcs?.[0] || "" };
+  return finalizeRecipeFromProposal(proposed, host, recipe.entryUrl, ticket, () => false, []);
+}
+
 export async function discoverAndProposeRecipe({ nav, runSession, entryUrl, ticket, profile, env, model, maxSteps }) {
   const key = env.ANTHROPIC_API_KEY; if (!key) throw new Error("ANTHROPIC_API_KEY ausente");
   const mk = model || "claude-sonnet-5-5";

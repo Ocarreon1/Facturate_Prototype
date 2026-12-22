@@ -6,7 +6,7 @@ import { RecipeStore, demoSeed } from "./store.mjs";
 import { resolveMerchant } from "./resolver.mjs";
 import { computeValues, runRecipe } from "./executor.mjs";
 import { readTicket, explorePortal } from "./ai-roles.mjs";
-import { readTicketReal, discoverAndProposeRecipe, createBrowserlessRealPort, createSessionDiscovery } from "./real-adapters.mjs";
+import { readTicketReal, discoverAndProposeRecipe, createBrowserlessRealPort, createSessionDiscovery, repairRecipeReal } from "./real-adapters.mjs";
 import { decodeQr } from "./qr-decode.mjs";
 import { runRecipeReal } from "./executor-real.mjs";
 import { BrowserlessSession } from "./browserless-session.mjs";
@@ -360,8 +360,20 @@ export class Orchestrator {
       const failed = out.status !== "ready" && out.status !== "needs_captcha";
       if (failed && !job.escalated) {
         job.escalated = true;
-        this._ev(job, "ensayo", `Ensayo falló (${out.status}: ${out.message}). Se ESCALA a Sonnet para redescribir el portal.`);
+        this._ev(job, "ensayo", `Ensayo falló (${out.status}: ${out.message}). Se intenta REPARAR con Sonnet (error incluido).`);
         await this._closeSession(job);
+        try {
+          const repaired = await repairRecipeReal({ recipe, error: out, env: this._envFor(job) });
+          const v = validateRecipe(repaired);
+          if (v.ok) {
+            this.store.put(repaired);
+            this._ev(job, "ensayo", `Receta reparada por Sonnet (${repaired.id} v${repaired.version}). Re-ensayando.`);
+            return await this._rehearseRealKnown(job, { recipe: repaired, ticket: job.ticket, profile: job.profile, readModel: null, exploreModel: this.env.ANTHROPIC_EXPLORE_MODEL });
+          }
+          this._ev(job, "ensayo", `Reparación inválida: ${v.errors.join("; ")}. Se cae a re-descubrimiento.`);
+        } catch (e) {
+          this._ev(job, "ensayo", `Reparación falló: ${e.message}. Se cae a re-descubrimiento.`);
+        }
         return await this._discoverReal(job, { read: job.ticket, profile: job.profile, exploreModel: this.env.ANTHROPIC_EXPLORE_MODEL });
       }
       if (out.status === "ready") return await this._promoteAndSubmit(job, recipe, out);
