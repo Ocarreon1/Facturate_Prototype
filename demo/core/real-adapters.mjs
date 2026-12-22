@@ -1099,7 +1099,11 @@ export function createSessionDiscovery(session) {
 
   const nav = {
     async state(url) {
-      // NO re-navegar: la sesion viva YA esta en la pagina correcta (la persona paso la puerta ahi). Re-navegar re-dispararia el reto Cloudflare y ocultaria el formulario.
+      if (url) {
+        const cur = await session.evaluate("location.href").catch(() => "");
+        const norm = (u) => { try { return new URL(u).href.replace(/\/+$/, ""); } catch { return String(u || ""); } };
+        if (norm(cur) !== norm(url)) await session.navigate(url);
+      }
       await new Promise(r => setTimeout(r, 1600));
       let state;
       try { state = JSON.parse(await session.evaluate(snapExpr)); }
