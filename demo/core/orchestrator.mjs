@@ -639,7 +639,7 @@ export class Orchestrator {
             if (v.ok) {
               this.store.put(repaired);
               this._ev(job, "envio", "Receta reparada. Re-intentando el envío...");
-              const sub2 = await this._runPhase(job, { recipe: repaired, mode: "submit", startIndex: 0 });
+              const sub2 = await this._runPhase(job, { recipe: repaired, mode: "submit", startIndex });
               job.submission = sub2;
               if (sub2.status === "submitted") { job.state = "enviada"; this._ev(job, "envio", "Solicitud enviada. El portal confirmó: " + sub2.message); }
               else if (sub2.status === "uncertain") { job.state = "incierta"; this._ev(job, "envio", "Resultado incierto: NO se reintenta."); }

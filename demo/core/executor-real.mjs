@@ -213,7 +213,7 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
           const ok = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return false; e.click(); return true;})()`).catch(() => false);
           if (!ok) { out.status = "failed"; out.message = "No existe el botón final " + s.selector; return out; }
         } else {
-          const candidates = [s.text, "emitir", "generar", "timbrar", "enviar", "confirmar"].filter(Boolean);
+          const candidates = [s.text, "emitir", "generar", "timbrar", "enviar", "confirmar", "continuar", "siguiente", "obtener", "descargar", "cfdi", "solicitar", "aceptar"].filter(Boolean);
           let clicked = false;
           for (const t of candidates) {
             clicked = await session.evaluate(buildClickTextExpr(t)).catch(() => false);
