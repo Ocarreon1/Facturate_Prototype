@@ -190,7 +190,7 @@ test("orchestrator: resumeHuman reanuda la MISMA sesión en el paso siguiente (c
   o._closeSession = async () => {};
   const out = await o.resumeHuman("j1", { by: "persona" });
   assert.equal(phaseStart, 2, "reanuda en el paso siguiente a la puerta");
-  assert.equal(out.state, "ensayada");
+  assert.equal(out.state, "promovida");
 });
 
 test("orchestrator: resumeCaptcha (alias) delega en resumeHuman", async () => {
@@ -205,7 +205,7 @@ test("orchestrator: resumeCaptcha (alias) delega en resumeHuman", async () => {
   o._closeSession = async () => {};
   const out = await o.resumeCaptcha("j2", { by: "persona" });
   assert.equal(phaseStart, 2);
-  assert.equal(out.state, "ensayada");
+  assert.equal(out.state, "promovida");
 });
 
 // ── clasificación / normalización ────────────────────────────────────────────

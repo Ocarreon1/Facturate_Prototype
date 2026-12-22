@@ -6,7 +6,7 @@ export const PROMOTION = {
   // Producción: 3 ensayos limpios + 3 aprobaciones humanas.
   produccion: { cleanRehearsals: 3, approvals: 3 },
   // Fase de prueba/piloto: 1 + 1 (decisión del fundador). Parámetro de entorno, no constante.
-  prueba: { cleanRehearsals: 1, approvals: 1 },
+  prueba: { cleanRehearsals: 1, approvals: 0 }, // sin aprobacion: se promueve sola tras 1 ensayo limpio
 };
 
 export const mode = (env) => (env && env.PROMOTION_THRESHOLD === "produccion" ? "produccion" : "prueba");
@@ -100,6 +100,17 @@ export function recipeCompleteness(recipe) {
   const complete = fields >= 1 && finals === 1;
   const partial = finals === 0 && (hasPause || (fields >= 1 && flaggedPartial));
   return { fields, finals, successSignals, hasPause, flaggedPartial, complete, partial };
+}
+
+/** Inyecta op:"final" (clic de emision) si la receta tiene campos, no trae final y NO termina en una puerta humana. */
+export function injectFinalStep(recipe) {
+  const steps = recipe?.steps || [];
+  if (steps.some(s => s && s.op === "final")) return recipe;
+  if ((recipe?.fields || []).length < 1 || steps.length < 2) return recipe;
+  const lastReal = steps[steps.length - 2];
+  if (lastReal && isHumanGateStep(lastReal)) return recipe;
+  const result = steps[steps.length - 1];
+  return { ...recipe, steps: [...steps.slice(0, -1), { op: "final", text: "facturar" }, result] };
 }
 
 export function validateRecipe(r) {

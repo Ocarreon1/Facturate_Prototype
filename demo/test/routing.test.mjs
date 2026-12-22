@@ -26,7 +26,7 @@ function makeOrch() {
   o._startSession = async (job) => { job.session = job.session || { fake: true }; return job.session; };
   o._closeSession = async () => {};
   o._discoverReal = async (job) => { calls.discover++; job.state = "propuesta_pendiente_confirmar"; o._ev(job, "descubrimiento", "stub"); return o.publicJob(job); };
-  o._runPhase = async () => { calls.phase++; return { status: "ready", finalAttempted: false, mismatches: [], log: [], url: "https://x.test/factura" }; };
+  o._runPhase = async (_job, { mode } = {}) => { calls.phase++; return mode === "submit" ? { status: "submitted", finalAttempted: true, mismatches: [], log: [], url: "https://x.test/factura", message: "confirmado" } : { status: "ready", finalAttempted: false, mismatches: [], log: [], url: "https://x.test/factura" }; };
   return { o, recipe, calls };
 }
 
@@ -37,8 +37,8 @@ test("router: receta TRUSTED → ensaya SIN Sonnet (no descubre)", async () => {
   o.jobs.set(job.id, job);
   await o._rehearseRealKnown(job, { recipe: o.store.get("x.test"), ticket, profile });
   assert.equal(calls.discover, 0, "no debe llamar a Sonnet cuando la receta es confiable");
-  assert.equal(calls.phase, 1, "corre la receta conocida una vez");
-  assert.equal(job.state, "ensayada");
+  assert.equal(calls.phase, 2, "ensaya y envia (rehearse + submit) sin Sonnet");
+  assert.equal(job.state, "enviada");
 });
 
 test("router: receta TRUSTED que FALLA → degrada y ESCALA a Sonnet (descubrimiento)", async () => {

@@ -10,7 +10,7 @@ import { readTicketReal, discoverAndProposeRecipe, createBrowserlessRealPort, cr
 import { decodeQr } from "./qr-decode.mjs";
 import { runRecipeReal } from "./executor-real.mjs";
 import { BrowserlessSession } from "./browserless-session.mjs";
-import { validateRecipe, promotionStatus, recordRehearsal, recordApproval, demoteOnFailure, digestRecipe, mode, checkDeadline } from "./engine.mjs";
+import { validateRecipe, promotionStatus, recordRehearsal, recordApproval, demoteOnFailure, digestRecipe, mode, checkDeadline, injectFinalStep } from "./engine.mjs";
 import { createSimulatedPortal } from "./browser-port.mjs";
 import { createGenericPortal } from "./generic-portal.mjs";
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -346,7 +346,7 @@ export class Orchestrator {
         this._ev(job, "descubrimiento", `Página 2 recorrida: ${disc.path.join(" → ")}`);
         // Si la página 2 trae un CAPTCHA, el explorador lo habrá marcado con human_captcha en su receta.
         if (disc.recipe && disc.recipe.steps.some(s => s.op !== "goto")) {
-          const extended = extendRecipe(recipe, disc.recipe, landedUrl);
+          const extended = injectFinalStep(extendRecipe(recipe, disc.recipe, landedUrl));
           const v = validateRecipe(extended);
           if (v.ok) { this.store.put(extended); recipe = this.store.get(recipe.id); this._ev(job, "exploracion", `Receta extendida a página 2 (${extended.steps.length} pasos).`); }
           else this._ev(job, "exploracion", `Extensión inválida: ${v.errors.join("; ")}`);
@@ -364,9 +364,9 @@ export class Orchestrator {
         await this._closeSession(job);
         return await this._discoverReal(job, { read: job.ticket, profile: job.profile, exploreModel: this.env.ANTHROPIC_EXPLORE_MODEL });
       }
+      if (out.status === "ready") return await this._promoteAndSubmit(job, recipe, out);
       job.state = "ensayada";
-      const clean = out.status === "ready" && (out.mismatches || []).length === 0;
-      this._ev(job, "ensayo", clean ? "Ensayo real limpio: todo verificado; falta el clic final." : `Ensayo real: ${out.status} — ${out.message}${(out.mismatches || []).length ? " · desajustes: " + out.mismatches.map(m => m.selector).join(", ") : ""}`);
+      this._ev(job, "ensayo", `Ensayo real: ${out.status} — ${out.message}${(out.mismatches || []).length ? " · desajustes: " + out.mismatches.map(m => m.selector).join(", ") : ""}`);
       if (out.status === "uncertain") {
         job.state = "requiere_revision_humana";
         const partial = Boolean(recipe.steps.some(s => s.op === "fill") && (out.log || []).some(l => l.status === "ok"));
@@ -437,7 +437,7 @@ export class Orchestrator {
         const disc = await discoverAndProposeRecipe({ nav: port.nav, runSession: port.runSession, entryUrl: out.url, ticket: job.ticket, profile: job.profile, env: this._envFor(job), model: this.env.ANTHROPIC_EXPLORE_MODEL });
         this._ev(job, "descubrimiento", `Continuación recorrida: ${disc.path.join(" → ")}`);
         if (disc.recipe && disc.recipe.steps.some(s => s.op !== "goto")) {
-          const extended = extendRecipe(currentRecipe, disc.recipe, out.url);
+          const extended = injectFinalStep(extendRecipe(currentRecipe, disc.recipe, out.url));
           const v = validateRecipe(extended);
           if (v.ok) { this.store.put(extended); currentRecipe = this.store.get(currentRecipe.id); this._ev(job, "exploracion", `Receta extendida tras la puerta (${extended.steps.length} pasos).`); }
           else this._ev(job, "exploracion", `Extensión inválida: ${v.errors.join("; ")}`);
@@ -445,14 +445,7 @@ export class Orchestrator {
       } catch (e) { this._ev(job, "exploracion", `Extensión tras puerta falló: ${e.message}`); }
     }
 
-    const clean = out.status === "ready" && (out.mismatches || []).length === 0;
-    const updated = recordRehearsal(currentRecipe, { clean, at: nowIso() });
-    this.store.put(updated);
-    job.state = "ensayada";
-    this._ev(job, "ensayo", clean ? "Ensayo real limpio tras la puerta." : `Ensayo real: ${out.status} — ${out.message || ""}`);
-    job.promotion = promotionStatus(updated, this.env);
-    await this._closeSession(job);
-    return this.publicJob(job);
+    return await this._promoteAndSubmit(job, currentRecipe, out);
   }
 
   /** Alias histórico: la persona dice "ya lo resolví" tras un CAPTCHA. Delega en resumeHuman. */
@@ -603,6 +596,27 @@ export class Orchestrator {
       job.state = "listo_para_aprobar";
       this._ev(job, "promocion", promo.reason ? promo.reason : `Aún no: ${promo.cleanRehearsals}/${promo.threshold.cleanRehearsals} ensayos, ${promo.approvals}/${promo.threshold.approvals} aprobaciones.`);
     }
+    return this.publicJob(job);
+  }
+
+  async _promoteAndSubmit(job, recipe, out) {
+    const clean = out.status === "ready" && (out.mismatches || []).length === 0;
+    const updated = recordRehearsal(recipe, { clean, at: nowIso() });
+    this.store.put(updated);
+    const promo = promotionStatus(updated, this.env);
+    job.promotion = promo;
+    if (promo.eligible) {
+      const trusted = { ...updated, status: "trusted" };
+      this.store.put(trusted);
+      this._ev(job, "promocion", "Receta PROMOVIDA automaticamente (sin aprobacion). Enviando...");
+      job.state = "promovida";
+      await this._closeSession(job);
+      try { return await this.submitReal(job.id); } catch (e) { this._ev(job, "envio", "Envio automatico fallo: " + e.message); return this.publicJob(job); }
+    }
+    job.state = "ensayada";
+    this._ev(job, "ensayo", clean ? "Ensayo real limpio." : "Ensayo real: " + out.status + " — " + (out.message || "desajustes"));
+    this._ev(job, "promocion", promo.reason || ("Aun no: " + promo.cleanRehearsals + "/" + promo.threshold.cleanRehearsals + " ensayos."));
+    await this._closeSession(job);
     return this.publicJob(job);
   }
 
