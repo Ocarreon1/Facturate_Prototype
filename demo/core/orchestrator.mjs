@@ -612,6 +612,8 @@ export class Orchestrator {
   }
 
   async _promoteAndSubmit(job, recipe, out, startIndex = 0) {
+    const cv = computeValues(recipe, job.ticket, job.profile || {});
+    if (!cv.missing.length) { cv.values.profile = job.profile || {}; job.values = cv.values; }
     const clean = out.status === "ready" && (out.mismatches || []).length === 0;
     const updated = recordRehearsal(recipe, { clean, at: nowIso() });
     this.store.put(updated);
