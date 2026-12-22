@@ -882,10 +882,11 @@ export function finalizeRecipeFromProposal(proposed, host, entryUrl, ticket, isC
   for (const s of stepsIn) { const step = mapProposalStep(s); if (step) mapped.push(step); }
 
   // dedup por control + exactamente un `final` (el motor conserva el último).
-  const fields = buildFields(p, isClientIdentity);
+  let fields = buildFields(p, isClientIdentity);
   let steps = dedupRecipeSteps([{ op: "goto", url: entryUrl }, ...extraGotos, ...mapped, { op: "result", timeoutMs: 6000 }]);
   const hasFinal = steps.some(s => s.op === "final");
   const hasPause = steps.some(isHumanGateStep);
+  if (!fields.length && hasPause) fields = [{ key: "rfc", portalLabel: "RFC", required: true, sources: [{ from: "profile", field: "rfc" }] }, { key: "ticket", portalLabel: "Ticket", required: true, sources: [{ from: "ticket", field: "ticketNumber" }] }];
   const lastReal = steps.length >= 2 ? steps[steps.length - 2] : null;
   if (!hasFinal && fields.length >= 1 && !(lastReal && isHumanGateStep(lastReal))) {
     steps = [...steps.slice(0, -1), { op: "final", text: "facturar" }, steps[steps.length - 1]];
