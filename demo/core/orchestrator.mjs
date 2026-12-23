@@ -157,28 +157,14 @@ export class Orchestrator {
       }
       const check = validateRecipe(disc.recipe);
       this._ev(job, "exploracion", `Receta propuesta por ${disc.model}: ${disc.recipe.id} v${disc.recipe.version}. Validez: ${check.ok ? "sí" : check.errors.join("; ")}.`);
-      if (check.ok) {
-        this.store.put(disc.recipe); job.recipeId = disc.recipe.id;
-        job.proposed = { recipeId: disc.recipe.id, digest: digestRecipe(disc.recipe), path: disc.path };
-        job.state = "propuesta_pendiente_confirmar";
-        this._ev(job, "confirmacion", "PENDIENTE DE CONFIRMACIÓN (backend). La ruta y la receta propuestas no se ejecutan hasta que un responsable confirme.");
-      } else job.state = "rechazada";
-      return this.publicJob(job);
+      if (!check.ok) { job.state = "rechazada"; return this.publicJob(job); }
+      this.store.put(disc.recipe); job.recipeId = disc.recipe.id;
+      job.proposed = { recipeId: disc.recipe.id, digest: digestRecipe(disc.recipe), path: disc.path };
+      // Sin paso de aceptación: la receta propuesta se ejecuta de inmediato (no hay nada que editar).
+      job.confirmedBy = { by: "auto (sin confirmación)", at: nowIso(), digest: digestRecipe(disc.recipe) };
+      this._ev(job, "confirmacion", "Receta propuesta y aceptada automáticamente (sin paso de aceptación). Se ejecuta el ensayo.");
+      return await this.rehearseReal(job.id);
     } catch (e) { job.state = "error"; this._ev(job, "error", e.message); return this.publicJob(job); }
-  }
-
-  /** Acción de backend: un responsable confirma la ruta propuesta. Hasta entonces no se ejecuta. */
-  async confirmProposedPath(jobId, { by = "responsable" } = {}) {
-    const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
-    if (job.state !== "propuesta_pendiente_confirmar") throw new Error("No hay propuesta pendiente de confirmar.");
-    const recipe = this.store.get(job.recipeId);
-    const digest = digestRecipe(recipe);
-    if (digest !== job.proposed.digest) throw new Error("La receta cambió desde la propuesta; hay que re-confirmar.");
-    this._ev(job, "confirmacion", `${by} confirmó la ruta propuesta y la receta ${recipe.id} (${digest}).`);
-    job.confirmedBy = { by, at: nowIso(), digest };
-    // La confirmación habilita ejecutar en ENSAYO (aún no emite). El ensayo lo pide la persona aparte.
-    job.state = "confirmada";
-    return this.publicJob(job);
   }
 
   /**
@@ -228,7 +214,6 @@ export class Orchestrator {
    *  desde el paso siguiente en la MISMA sesión. */
   async rehearseReal(jobId) {
     const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
-    if (!job.confirmedBy) throw new Error("Falta confirmación del backend antes de ensayar.");
     const recipe = this.store.get(job.recipeId);
     if (this._deadlineRefusal(job, recipe)) return this.publicJob(job);
     const { values, missing } = computeValues(recipe, job.ticket, job.profile || {});
@@ -245,7 +230,6 @@ export class Orchestrator {
   /** ENVÍO real: UN clic final, después solo lectura. Requiere confirmación + receta promovida. */
   async submitReal(jobId) {
     const job = this.jobs.get(jobId); if (!job) throw new Error("Trabajo no encontrado.");
-    if (!job.confirmedBy) throw new Error("Falta confirmación del backend. No se envía.");
     const recipe = this.store.get(job.recipeId);
     if (recipe.status !== "trusted") throw new Error("La receta no está promovida (3 ensayos + 3 aprobaciones en producción). No se permite envío real.");
     if (this._deadlineRefusal(job, recipe)) return this.publicJob(job);
@@ -733,8 +717,8 @@ export class Orchestrator {
       if (v.ok) {
         this.store.put(repaired);
         job.recipeId = repaired.id;
-        job.state = "confirmada";
-        this._ev(job, "envio", `Receta corregida por Sonnet (${repaired.id}). Vuelve a ensayar para re-promover y re-enviar.`);
+        this._ev(job, "envio", `Receta corregida por Sonnet (${repaired.id}). Re-ensayando automáticamente.`);
+        return await this.rehearseReal(job.id);
       } else {
         job.state = "requiere_revision_humana";
         job.clientMessage = "Recibimos tu solicitud, pero hubo un problema con la emisión. Lo estamos revisando; te avisamos.";

@@ -10,6 +10,7 @@
 // CAPTCHA de imagen rotatoria (que cambia en cada carga) ya no falla — el código lo escribió la
 // persona en ESA página y no la recargamos.
 import { SELECT_OPTION_EVAL, buildClickTextExpr } from "./explorer-kit/widgets.mjs";
+import { buildDeepActExpr, waitFor } from "./dom-finder.mjs";
 import { BrowserlessSession, sleep } from "./browserless-session.mjs";
 import { isCaptchaStep, isHumanGateStep, gateTypeOf, defaultGateMessage, checkDeadline } from "./engine.mjs";
 
@@ -40,6 +41,9 @@ export function compileSteps(recipe, values) {
     let cur = ctx; for (const p of path.trim().split(".")) { cur = cur?.[p]; if (cur == null) return ""; }
     return String(cur);
   });
+  // Mapa clave → portalLabel para el fallback por label cuando el selector es inestable.
+  const fieldLabel = {};
+  for (const f of recipe.fields || []) if (f && f.key) fieldLabel[f.key] = f.portalLabel || f.key;
   return recipe.steps.map(s => {
     if (s.op === "human_gate") {
       const type = gateTypeOf(s);
@@ -53,7 +57,7 @@ export function compileSteps(recipe, values) {
       };
     }
     if (isCaptchaStep(s)) return { op: "human_captcha", untilText: s.until?.text || s.text || null, hint: s.reason || "CAPTCHA" };
-    if (s.op === "fill") return { op: "fill", selector: s.selector, value: interp(s.value), verify: s.verify || "exact" };
+    if (s.op === "fill") { const name = String(s.value ?? "").replace(/^\{\{|\}\}$/g, "").trim(); return { op: "fill", selector: s.selector, value: interp(s.value), verify: s.verify || "exact", label: fieldLabel[name] || name || "" }; }
     if (s.op === "click") return { op: "click", selector: s.selector, untilText: s.until?.text || null };
     if (s.op === "clickText") return { op: "clickText", text: s.text };
     if (s.op === "selectOption") return { op: "selectOption", selector: s.selector, label: interp(s.label) };
@@ -116,11 +120,12 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
         return out;
       }
 
-      if (s.op === "dismiss") { await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(e) e.click(); return !!e;})()`).catch(() => {}); await sleep(600); note("dismiss", "ok", "aviso manejado"); continue; }
+      if (s.op === "dismiss") { await session.evaluate(buildDeepActExpr(s.selector, "", "click")).catch(() => {}); await sleep(600); note("dismiss", "ok", "aviso manejado"); continue; }
 
       if (s.op === "fill") {
-        const tag = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return null; return e.tagName+":"+(e.type||"");})()`).catch(() => null);
-        if (!tag) {
+        // Espera a que el campo exista (shadow DOM + render timing), con fallback por label.
+        const ready = await waitFor(session, buildDeepActExpr(s.selector, s.label, "read"), { isReady: (r) => Boolean(r && r.found) });
+        if (!ready || !ready.found) {
           out.mismatches.push({ selector: s.selector, intended: s.value, kept: null, missing: true });
           note("fill", "rejected", "no existe " + s.selector);
           out.status = "failed";
@@ -128,7 +133,7 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
           return out;
         }
         // TECLAS REALES (Input.insertText): los frameworks modernos ignoran e.value=+eventos sintéticos.
-        const kept = await session.typeValue(s.selector, s.value).catch(() => null);
+        const kept = await session.typeValue(s.selector, s.value, s.label).catch(() => null);
         out.readBack[s.selector] = kept;
         const same = kept != null && String(kept).trim() === String(s.value).trim();
         if (!same) {
@@ -143,13 +148,14 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
       }
 
       if (s.op === "click") {
-        const ok = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return false; e.click(); return true;})()`).catch(() => false);
-        if (!ok) { note("click", "rejected", "no existe " + s.selector); out.status = "failed"; out.message = selectorMissMessage(s.selector, expectedHost, session._lastUrl); return out; }
+        const r = await waitFor(session, buildDeepActExpr(s.selector, s.label || "", "click"), { isReady: (r) => Boolean(r && r.found) });
+        if (!r || !r.found) { note("click", "rejected", "no existe " + s.selector); out.status = "failed"; out.message = selectorMissMessage(s.selector, expectedHost, session._lastUrl); return out; }
         await sleep(2000); note("click", "ok", s.selector); continue;
       }
 
       if (s.op === "clickText") {
-        const clicked = await session.evaluate(buildClickTextExpr(s.text)).catch(() => false);
+        // Espera a que el control aparezca (render timing) antes de darlo por no encontrado.
+        const clicked = await waitFor(session, buildClickTextExpr(s.text), { isReady: (r) => r === true });
         if (!clicked) { note("clickText", "rejected", "no se encontró '" + s.text + "'"); out.status = "failed"; out.message = "No se encontró el control '" + s.text + "'"; return out; }
         await sleep(2000); note("clickText", "ok", s.text); continue;
       }
@@ -210,13 +216,13 @@ export async function runPhaseInSession({ session, recipe, values, mode, startIn
         if (mode === "rehearse") { note("final", "ok", "Ensayo completo: falta solo el clic final, que NO se dio."); out.status = "ready"; out.message = "Ensayo completo: todo verificado; falta el clic final."; return out; }
         out.finalAttempted = true;
         if (s.selector) {
-          const ok = await session.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(s.selector)}); if(!e) return false; e.click(); return true;})()`).catch(() => false);
-          if (!ok) { out.status = "failed"; out.message = "No existe el botón final " + s.selector; return out; }
+          const r = await waitFor(session, buildDeepActExpr(s.selector, s.label || "", "click"), { isReady: (r) => Boolean(r && r.found) });
+          if (!r || !r.found) { out.status = "failed"; out.message = "No existe el botón final " + s.selector; return out; }
         } else {
           const candidates = [s.text, "emitir", "generar", "timbrar", "enviar", "confirmar", "continuar", "siguiente", "obtener", "descargar", "cfdi", "solicitar", "aceptar"].filter(Boolean);
           let clicked = false;
           for (const t of candidates) {
-            clicked = await session.evaluate(buildClickTextExpr(t)).catch(() => false);
+            clicked = await waitFor(session, buildClickTextExpr(t), { isReady: (r) => r === true, timeoutMs: 2500 });
             if (clicked) { s.text = t; break; }
           }
           if (!clicked) { out.status = "failed"; out.message = "No se encontró el botón final (probe: " + candidates.join(", ") + ")"; return out; }

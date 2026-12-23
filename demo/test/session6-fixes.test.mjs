@@ -40,6 +40,7 @@ function widgetSession() {
     _lastUrl: state.url,
     async navigate(url) { state.url = url; state.navigations.push(url); this._lastUrl = url; },
     async evaluate(expr) {
+      if (expr.includes("found: true")) return { found: true, type: "text", tag: "input" };
       if (expr.includes("document.body?document.body.innerText")) return "Facturación de prueba";
       if (expr.includes("location.href")) return state.url;
       if (expr.includes("document.readyState")) return "complete";

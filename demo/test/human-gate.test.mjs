@@ -72,6 +72,7 @@ function fakeSession(initialText = "Facturación electrónica") {
   return {
     state, _lastUrl: state.url,
     async evaluate(expr) {
+      if (expr.includes("found: true")) return { found: true, type: "text", tag: "input" };
       if (expr.includes("document.body?document.body.innerText")) return state.text;
       if (expr.includes("location.href")) return state.url;
       if (expr.includes("document.readyState")) return "complete";
@@ -141,6 +142,7 @@ test("runRecipeReal: needs_human lleva liveUrl de la MISMA sesión", async () =>
     _lastUrl: "https://g.test/x",
     async navigate(url) { this._lastUrl = url; },
     async evaluate(expr) {
+      if (expr.includes("found: true")) return { found: true, type: "text", tag: "input" };
       if (expr.includes('return e.tagName+":"+(e.type||"")')) return "INPUT:text";
       if (expr.includes("location.href")) return this._lastUrl;
       if (expr.includes("document.body?document.body.innerText")) return "hola";

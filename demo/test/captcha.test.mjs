@@ -15,6 +15,7 @@ function fakeSession(initialText = "Facturación electrónica RFC CAPTCHA") {
     _lastUrl: state.url,
     async evaluate(expr) {
       // El ejecutor manda expresiones como `document.body?...innerText`, `e.value === ...`, etc.
+      if (expr.includes("found: true")) return { found: true, type: "text", tag: "input" };
       if (expr.includes("document.body?document.body.innerText")) return state.text;
       if (expr.includes("location.href")) return state.url;
       if (expr.includes("document.readyState")) return "complete";
@@ -89,8 +90,8 @@ test("executor: en submit, tras el CAPTCHA el clic final SÍ se da (una vez) y s
   // Al final, el texto tiene la señal de éxito.
   const origEval = session.evaluate.bind(session);
   session.evaluate = async (expr) => {
-    if (expr.includes("e.click(); return true") && expr.includes("#emitir")) { session.state.clicks++; session.state.text = "Se ha generado la factura"; return true; }
-    if (expr.includes("e.click(); return true") && expr.includes("#buscar")) { session.state.text = "Se ha generado la factura"; return true; }
+    if (expr.includes("found: true") && expr.includes("#emitir")) { session.state.clicks++; session.state.text = "Se ha generado la factura"; return { found: true, tag: "button", type: "" }; }
+    if (expr.includes("found: true") && expr.includes("#buscar")) { session.state.clicks++; session.state.text = "Se ha generado la factura"; return { found: true, tag: "button", type: "" }; }
     if (expr.includes("document.body?document.body.innerText")) return session.state.text;
     // el fill usa session.typeValue (teclas reales); el tag check cae a origEval → "INPUT:text"
     return origEval(expr);

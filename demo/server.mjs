@@ -95,11 +95,6 @@ const server = http.createServer(async (req, res) => {
       try { return json(res, { job: await orch.verifySubmission(jobId, { arrived: Boolean(arrived), by: "persona (demo)" }), store: orch.publicStore() }); }
       catch (e) { return json(res, { error: e.message }, 409); }
     }
-    if (p === "/api/confirm" && req.method === "POST") {
-      const { jobId, by } = await readBody(req);
-      try { return json(res, { job: await orch.confirmProposedPath(jobId, { by: by || "responsable (backend)" }), store: orch.publicStore() }); }
-      catch (e) { return json(res, { error: e.message }, 409); }
-    }
     if (p === "/api/gate" && req.method === "POST") {
       const { jobId } = await readBody(req);
       return json(res, { job: await orch.resolveGate(jobId, { by: "persona (demo)" }), store: orch.publicStore() });

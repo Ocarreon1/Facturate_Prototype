@@ -64,7 +64,7 @@
 <body>
 <header>
   <h1>Factúrate · laboratorio en vivo</h1>
-  <span class="sub">Foto → leer → descubrir (Sonnet 5) → confirmar → ensayar → enviar</span>
+  <span class="sub">Foto → leer → descubrir (Sonnet 5) → ensayar → emitir → verificar (Sí/No)</span>
   <span class="tag" id="modeTag">…</span>
   <span class="tag" id="realTag">…</span>
   <span class="muted" style="margin-left:auto;font-size:13px"><a href="/review" style="color:#2b9da8">Revisión humana →</a></span>
@@ -110,7 +110,6 @@
       <div class="card">
         <h2>2 · Acciones (backend / persona)</h2>
         <div class="row" style="flex-direction:column;align-items:stretch;gap:10px">
-          <button class="accent2 hidden" id="btnConfirm">Confirmar ruta propuesta (backend)</button>
           <button class="primary hidden" id="btnRehearse">Ejecutar (llena y EMITE)</button>
           <button class="ghost hidden" id="btnGate">Persona resolvió la puerta</button>
           <button class="ghost hidden" id="btnApprove">Aprobar receta</button>
@@ -240,7 +239,7 @@ function stageIdx(job){
   if(!job) return -1; const s=job.state;
   // viaje: leer → portal encontrado → llenando → puerta humana
   if(s==="recibido"||s==="analizando"||s==="necesita_datos"||s==="sin_navegador"||s==="portal_error"||s==="sin_receta"||s==="error") return 0;
-  if(s==="propuesta_pendiente_confirmar"||s==="confirmada"||s==="requiere_revision_humana"||s==="canal_manual"||s==="rechazada") return 1;
+  if(s==="confirmada"||s==="requiere_revision_humana"||s==="canal_manual"||s==="rechazada") return 1;
   if(s==="ensayando"||s==="ensayada"||s==="listo_para_aprobar"||s==="promovida"||s==="enviando") return 2;
   if(s==="needs_human"||s==="needs_captcha") return 3;
   if(s==="enviada"||s==="incierta"||s==="detenida"||s==="pending_verification") return 2;
@@ -311,7 +310,6 @@ function render(){
   if(STATE&&STATE.store){ $("store").innerHTML=STATE.store.map(r=>`<div class="recipe"><div class="row" style="justify-content:space-between"><b>${esc(r.id)}</b><span class="pill ${r.status==='trusted'?'trusted':'draft'}">${esc(r.status)}</span></div><div class="muted" style="font-size:12.5px">${esc(r.name||'')} · v${r.version} · ${r.steps} pasos · ensayos ${r.evidence.cleanRehearsals} · aprob ${(r.evidence.approvals||[]).length}</div></div>`).join(""); }
 
   // buttons
-  $("btnConfirm").classList.toggle("hidden", s!=="propuesta_pendiente_confirmar");
   $("btnRehearse").classList.toggle("hidden", s!=="confirmada");
   $("btnGate").classList.toggle("hidden", !(s==="requiere_persona"||s==="requiere_registro"));
   $("btnApprove").classList.toggle("hidden", !(s==="listo_para_aprobar" || s==="ensayada"));
@@ -321,8 +319,7 @@ function render(){
   $("verifyBanner").classList.toggle("hidden", s!=="pending_verification");
   let note="";
   if(!CURRENT) note="Sube una foto y pulsa «Leer ticket y arrancar».";
-  else if(s==="propuesta_pendiente_confirmar") note="Sonnet 5 propuso una ruta + receta. Confírmala como backend para continuar.";
-  else if(s==="confirmada") note="Ruta confirmada. Lanza el ensayo: si queda limpio, se promueve y EMITE sola.";
+  else if(s==="confirmada") note="Ensayo en curso: si queda limpio, se promueve y EMITE sola.";
   else if(s==="needs_human") note="El portal pide algo que solo tú puedes hacer. Hazlo en la ventana de la sesión en vivo y pulsa «Ya lo hice — continuar».";
   else if(s==="needs_captcha") note="CAPTCHA: resuélvelo en la ventana de la sesión en vivo y pulsa «Ya lo resolví — continuar».";
   else if(s==="requiere_revision_humana"||s==="canal_manual") note="El caso se envió a revisión humana (fallback). Ver mensaje al cliente.";
@@ -386,7 +383,6 @@ $("btnStart").onclick=async()=>{
   CURRENT=res.job; if(res.store) STATE.store=res.store; render(); $("btnStart").disabled=false;
   if(CURRENT && CURRENT.id) startPolling(CURRENT.id);
 };
-$("btnConfirm").onclick=async()=>{ await withJob(await api("/api/confirm",{jobId:CURRENT.id,by:"backend (demo)"})); };
 $("btnRehearse").onclick=async()=>{ $("actionNote").textContent="Ensayo en el portal real… (puede tardar)"; await withJob(await api("/api/rehearse-real",{jobId:CURRENT.id})); };
 $("btnGate").onclick=async()=>{ await withJob(await api("/api/gate",{jobId:CURRENT.id})); };
 $("btnCaptchaDone").onclick=async()=>{

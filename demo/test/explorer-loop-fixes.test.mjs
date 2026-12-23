@@ -90,6 +90,7 @@ test("F2 (ejecutor): un fill que NO registra falla explícito (no sigue silencio
     _lastUrl: "https://portal.test/x",
     async navigate(url) { this._lastUrl = url; },
     async evaluate(expr) {
+      if (expr.includes("found: true")) return { found: true, type: "text", tag: "input" };
       if (expr.includes('return e.tagName+":"+(e.type||"")')) return "INPUT:text";
       return null;
     },
@@ -156,6 +157,7 @@ test("F3: una receta multi-host se re-ejecuta y llega al campo (goto cross-domai
     _lastUrl: "",
     async navigate(url) { this._lastUrl = url; },
     async evaluate(expr) {
+      if (expr.includes("found: true")) return { found: true, type: "text", tag: "input" };
       if (expr.includes('return e.tagName+":"+(e.type||"")')) return "INPUT:text";
       return null;
     },

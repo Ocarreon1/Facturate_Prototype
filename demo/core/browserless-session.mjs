@@ -4,6 +4,8 @@
 // el CAPTCHA se entrega en vivo a la persona y, cuando ella dice "ya lo resolví", seguimos en ESA
 // pestaña (nada de sesiones nuevas → con CAPTCHAs de imagen rotatoria ya no falla).
 
+import { buildDeepActExpr } from "./dom-finder.mjs";
+
 const ORIGIN = "https://production-sfo.browserless.io";
 // Máximo de sesión que acepta el plan (browserless: 1..120000 ms). Se puede subir por env si el plan es mayor.
 const PLAN_MAX_SESSION_MS = 120_000;
@@ -178,20 +180,22 @@ export class BrowserlessSession {
    * real. SOLO para <input type=date/time> (y pickers HTML5) se cae al fallback `e.value=`+eventos,
    * porque esos campos no aceptan texto libre. Devuelve el valor leído de vuelta (null si no existe).
    */
-  async typeValue(selector, value) {
+  async typeValue(selector, value, label) {
     if (!this.sessionId) await this.attach();
-    const tag = await this.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)}); if(!e) return null; try{ e.focus(); if(typeof e.select==="function") e.select(); else { const r=document.createRange(); r.selectNodeContents(e); const s=getSelection(); s.removeAllRanges(); s.addRange(r); } }catch{} return e.tagName+":"+(e.type||"");})()`).catch(() => null);
-    if (!tag) return null;
-    const m = /:(.*)$/.exec(String(tag));
-    const type = (m ? m[1] : "").toLowerCase();
+    // Localiza + enfoca atravesando shadow DOM (y con fallback por label). Devuelve null si no existe.
+    const focused = await this.evaluate(buildDeepActExpr(selector, label, "focus")).catch(() => ({ found: false }));
+    if (!focused || !focused.found) return null;
+    const type = String(focused.type || "").toLowerCase();
     const isPicker = ["date", "time", "datetime-local", "month", "week"].includes(type);
     if (isPicker) {
       // Fallback SOLO para pickers: no aceptan texto libre; se fija value + eventos sintéticos.
-      return this.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)}); if(!e) return null; e.focus(); e.value=${JSON.stringify(String(value))}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return e.value;})()`).catch(() => null);
+      const set = await this.evaluate(buildDeepActExpr(selector, label, "set", String(value))).catch(() => null);
+      return set ? set.value : null;
     }
     // Texto real vía CDP: reemplaza el texto seleccionado (input de confianza que todo framework honra).
     await this.send("Input.insertText", { text: String(value) }, this.sessionId);
-    return this.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)}); return e ? e.value : null;})()`).catch(() => null);
+    const read = await this.evaluate(buildDeepActExpr(selector, label, "read")).catch(() => null);
+    return read ? read.value : null;
   }
 
   /**

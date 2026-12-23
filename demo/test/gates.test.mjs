@@ -68,6 +68,7 @@ function fakeSession(text) {
     state,
     _lastUrl: state.url,
     async evaluate(expr) {
+      if (expr.includes("found: true")) return { found: true, type: "text", tag: "input" };
       if (expr.includes("document.body?document.body.innerText")) return state.text;
       if (expr.includes("location.href")) return state.url;
       if (expr.includes("document.readyState")) return "complete";
