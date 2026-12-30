@@ -163,12 +163,12 @@ function render(){
   }
   document.title=(["pendiente_verificacion","necesita_persona","no_solicitada"].includes(job.state)?"● "+title+" · ":"")+"Factúrate";
   if(shownState!==job.state){ shownState=job.state; if(innerWidth<=900)$("state").scrollIntoView({block:"center"}); }
-  const key=[job.id,job.state,job.liveUrl,busy].join("|");
+  const key=[job.id,job.state,job.liveUrl,job.files,busy].join("|");
   if(key!==drawn){
-    drawn=key; const a=[];
+    drawn=key; const a=(job.files||[]).map(k=>el("a",{className:"btn primary",href:"/api/file?id="+encodeURIComponent(job.id)+"&kind="+k,download:"",textContent:"Guardar "+k.toUpperCase()}));
     if(job.liveUrl&&!["revisar_datos","leyendo"].includes(job.state))a.push(el("a",{className:"btn ghost",href:job.liveUrl,target:"_blank",rel:"noopener",textContent:"Abrir el navegador en Skyvern"}));
     if(job.state==="necesita_persona")a.push(btn("Ya lo resolví, continuar","primary",()=>act("resume",{note:$("note").value,profile:profile()})));
-    if(job.state==="pendiente_verificacion")a.push(btn("Sí, recibí la factura","primary",()=>act("verify",{arrived:true})),btn("No ha llegado","ghost",()=>act("verify",{arrived:false})));
+    if(job.state==="pendiente_verificacion")a.push(btn("Sí, recibí la factura","primary",()=>act("verify",{arrived:true})),...((job.files||[]).includes("xml")?[]:[btn("No ha llegado","ghost",()=>act("verify",{arrived:false}))]));
     if(["sin_factura","no_solicitada","rechazada","cancelada"].includes(job.state)&&job.ticket)a.push(btn("Hacer otro intento","primary",()=>act("retry",{profile:profile()})));
     if(["leyendo","revisar_datos","abriendo","llenando","verificando","necesita_persona","enviando"].includes(job.state))a.push(btn("Detener","ghost",()=>act("cancel")));
     $("actions").replaceChildren(...a);

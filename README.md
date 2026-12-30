@@ -7,7 +7,8 @@ Copia del prototipo para comparar **Skyvern** con la versión original de Browse
 3. Skyvern llena el portal hasta el botón final.
 4. Factúrate lee el navegador por su cuenta y compara los datos. Si algo no coincide, se detiene.
 5. El código pulsa el botón final y las confirmaciones del portal, cada ventana una sola vez, comparando la vista previa.
-6. La app avisa a la persona, que revisa su correo. Si no llegó, puede pedir otro intento.
+6. Si el portal confirma y ofrece los archivos, la app descarga el XML y el PDF. Solo guarda un XML timbrado cuyo RFC receptor y total coincidan con el ticket; el PDF no se puede comprobar igual, así que no se guarda si hay varios. Quedan en memoria: se pierden si el servidor se reinicia. Probado con portales inventados en Chrome; falta probarlo en Skyvern con un portal real.
+7. La app avisa a la persona, que revisa su correo. Si no llegó, puede pedir otro intento.
 
 | Archivo | Qué hace |
 | --- | --- |

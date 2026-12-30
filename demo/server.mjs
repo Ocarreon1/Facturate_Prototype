@@ -59,6 +59,10 @@ export function createApp({ env = process.env, flow } = {}) {
       }
       if (req.method === "GET" && p === "/api/state") return json(res, { ready: flow.ready, hasAnthropic: Boolean(env.ANTHROPIC_API_KEY), hasSkyvern: Boolean(env.SKYVERN_API_KEY) });
       if (req.method === "GET" && p === "/api/job") return json(res, { job: flow.get(url.searchParams.get("id")) });
+      if (req.method === "GET" && p === "/api/file") {
+        const f = flow.file(url.searchParams.get("id"), url.searchParams.get("kind"));
+        res.writeHead(200, { "content-type": f.type, "content-disposition": `attachment; filename="${f.name}"`, "cache-control": "no-store" }); return res.end(f.bytes);
+      }
       if (req.method === "GET" && p === "/") { res.writeHead(302, { location: "/live" }); return res.end(); }
       if (req.method === "GET" && p === "/live") { const html = await readFile(join(here, "live.html")); res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(html); }
       res.writeHead(404, { "content-type": "text/plain" }); res.end("404");

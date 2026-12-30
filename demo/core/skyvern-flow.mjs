@@ -224,6 +224,13 @@ export function nextStep({ dialogs, fresh }, data) {
   return { press: { text: d.text, label: yes[0], info: !asks } };
 }
 
+/** Datos del CFDI para comprobar que es la factura de este ticket. */
+export function readCfdi(bytes) {
+  const x = Buffer.from(bytes).toString("utf8"), tag = (n) => (x.match(new RegExp(`<(?:\\w+:)?${n}\\s[^>]*>`)) || [""])[0];
+  const attr = (t, n) => (t.match(new RegExp(`\\s${n}\\s*=\\s*["']([^"']*)["']`)) || [])[1]?.replace(/&amp;/g, "&") || "";
+  return { uuid: attr(tag("TimbreFiscalDigital"), "UUID").toLowerCase(), total: attr(tag("Comprobante"), "Total"), rfc: attr(tag("Receptor"), "Rfc").toUpperCase() };
+}
+
 const ACTIVE = new Set(["leyendo", "abriendo", "llenando", "verificando", "enviando"]);
 
 export class SkyvernFlow {
@@ -394,11 +401,28 @@ export class SkyvernFlow {
       const old = /mes(es)? pasad/.test(plain(message)) ? " La compra es de un mes anterior y el comercio ya no la factura en su portal." : "";
       return this._set(job, "rechazada", `El comercio no aceptó el ticket y no se emitió factura: ${job.submission.message}.${old}`);
     }
-    // Si no quedó claro, el navegador sigue abierto para que la persona vea la pantalla del portal.
-    if (result !== "sin_confirmacion") await this._close(job);
     const before = /anteriormente|ya (fue|ha sido|esta|habia sido) factur/.test(plain(message));
     const text = { confirmado_por_portal: before ? "El portal dice que este ticket ya tenía factura. Búscala en tu correo antes de hacer otro intento." : "Factura solicitada: el portal la confirmó. Revisa tu correo.", rechazado_por_portal: "El portal mostró un rechazo después de solicitarla." }[result] || "No quedó claro si se solicitó. Abre el navegador en Skyvern para ver el portal.";
     this._set(job, "pendiente_verificacion", text + (job.emailNote ? " " + job.emailNote : ""));
+    // El resultado ya quedó registrado: una falla al descargar no lo cambia ni provoca otra solicitud.
+    if (result === "confirmado_por_portal") await this._download(job);
+    // Si no quedó claro, el navegador sigue abierto para que la persona vea la pantalla del portal.
+    if (result !== "sin_confirmacion") await this._close(job);
+  }
+  async _download(job) {
+    this._ev(job, "Buscando el PDF y el XML en el portal.");
+    const mine = (b) => { const c = readCfdi(b); return Boolean(c.uuid && c.rfc === job.profile.rfc && amountKey(c.total) === amountKey(job.ticket.total)); };
+    let other = false;
+    const r = await this.client.downloadInvoice(job.sessionId, { hosts: job.hosts, accept: (kind, bytes) => { if (kind !== "xml") return true; const ok = mine(bytes); other ||= !ok; return ok; } }).catch(e => ({ files: {}, problem: e.message }));
+    job.files = r.files; if (r.files.xml) job.uuid = readCfdi(r.files.xml).uuid;
+    const got = ["pdf", "xml"].filter(k => r.files[k]).map(k => k.toUpperCase());
+    this._ev(job, (got.length ? `Descargué ${got.join(" y ")}. Guárdalos ahora: la app no los conserva si se reinicia.` : "No pude descargar los archivos; búscalos en tu correo o en el portal. " + (r.problem || "")) + (other && !r.files.xml ? " El XML que ofreció el portal no coincide con el RFC o el total del ticket y no lo guardé." : ""));
+  }
+  /** Archivo descargado, para entregarlo a la persona. */
+  file(id, kind) {
+    const job = this._job(id), bytes = ["pdf", "xml"].includes(kind) ? job.files?.[kind] : null;
+    if (!bytes) throw new Error("Ese archivo no está disponible.");
+    return { bytes, name: `factura-${(job.uuid || job.id).replace(/[^\w-]/g, "")}.${kind}`, type: kind === "pdf" ? "application/pdf" : "application/xml" };
   }
   /** Skyvern siempre abre una dirección: para continuar se le da la actual con «#», que el navegador trata como la misma página y no recarga. */
   async _currentUrl(job) {
@@ -410,6 +434,7 @@ export class SkyvernFlow {
   // 5) Solo la persona puede decir que la factura llegó.
   verify(id, { arrived }) {
     const job = this._job(id); this._expect(job, "pendiente_verificacion");
+    if (!arrived && job.files?.xml) throw new Error("La app ya descargó el XML de esta factura: sí se emitió. No hace falta otro intento.");
     job.verification = { arrived: Boolean(arrived), at: now() };
     this._close(job).catch(() => {});
     this._set(job, arrived ? "factura_recibida" : "sin_factura", arrived ? "Confirmaste que la factura llegó." : "La factura no ha llegado. Puedes hacer otro intento.");
@@ -467,7 +492,7 @@ export class SkyvernFlow {
 
   publicJob(job) {
     const { id, state, ticket, events, runs, steps, shot, check, finalButton, needs, submission, verification, submissionLocked, createdAt, doubts, retryOf } = job;
-    return { id, state, active: ACTIVE.has(state), ticket, events, runs, steps: steps ?? null, screenshot: shot || null, check: check || null, finalButton: finalButton || null, needs: needs || null, liveUrl: job.closed ? null : job.liveUrl || null, submission: submission || null, verification: verification || null, submissionLocked, createdAt, doubts: doubts || [], retryOf: retryOf || null };
+    return { id, state, active: ACTIVE.has(state), ticket, events, runs, steps: steps ?? null, screenshot: shot || null, check: check || null, finalButton: finalButton || null, needs: needs || null, liveUrl: job.closed ? null : job.liveUrl || null, submission: submission || null, verification: verification || null, submissionLocked, createdAt, doubts: doubts || [], retryOf: retryOf || null, files: Object.keys(job.files || {}), uuid: job.uuid || null };
   }
   get(id) { return this.publicJob(this._job(id)); }
 }

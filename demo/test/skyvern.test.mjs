@@ -27,7 +27,8 @@ function fake(results, over = {}) {
     cancelRun: async () => { calls.cancel++; }, closeSession: async () => { calls.close++; },
     readPage: async () => page,
     // Imita al real: primero comprueba la página y solo después pulsa.
-    pressFinal: async (sessionId, o) => { const problem = o.check(page); if (problem) return { pressed: false, problem }; calls.presses.push({ sessionId, ...o }); return sent; }, ...over };
+    pressFinal: async (sessionId, o) => { const problem = o.check(page); if (problem) return { pressed: false, problem }; calls.presses.push({ sessionId, ...o }); return sent; },
+    downloadInvoice: async () => ({ files: {}, problem: "" }), ...over };
 }
 async function setup(results, over, opts = {}) {
   const client = fake(results, over);
@@ -51,9 +52,22 @@ test("con una sola confirmación llena, solicita una vez y avisa sin declarar é
   assert.equal(client.calls.presses.length, 1);
   assert.deepEqual([client.calls.presses[0].sessionId, client.calls.presses[0].label, client.calls.presses[0].hosts], ["pbs_1", "Facturar", ["facturas.example.invalid"]]);
   assert.equal(job.state, "pendiente_verificacion"); assert.equal(job.submission.result, "confirmado_por_portal"); assert.equal(client.calls.close, 1);
-  assert.match(job.events.at(-1).message, /Revisa tu correo/);
+  assert.ok(job.events.some(e => /Revisa tu correo/.test(e.message))); assert.match(job.events.at(-1).message, /No pude descargar/);
   assert.throws(() => flow.confirm(id, { ticket }), /no corresponde/); assert.throws(() => flow.retry(id), /no corresponde/);
   assert.equal(flow.verify(id, { arrived: true }).state, "factura_recibida");
+});
+
+test("descarga: guarda solo el XML de este ticket, y con él ya no permite pedir otra factura", async () => {
+  const xml = (total, rfc = "XAXX010101000") => Buffer.from(`<cfdi:Comprobante SubTotal="1.00" Total="${total}"><cfdi:Emisor Rfc="AAA010101AAA"/><cfdi:Receptor Rfc="${rfc}"/><tfd:TimbreFiscalDigital UUID="00000000-0000-4000-8000-000000000001"/></cfdi:Comprobante>`);
+  const good = xml(ticket.total), offer = (list) => ({ downloadInvoice: async (_, o) => { const files = {}; for (const b of list) if (!files.xml && o.accept("xml", b)) files.xml = b; files.pdf = Buffer.from("%PDF-1.4"); return { files, problem: "" }; } });
+  const a = await filled([ready], offer([xml("999.99"), xml(ticket.total, "BBB010101BBB"), good]));
+  assert.deepEqual(a.job.files.sort(), ["pdf", "xml"]); assert.equal(a.flow.file(a.id, "xml").bytes, good); assert.match(a.flow.file(a.id, "xml").name, /^factura-0000.*\.xml$/);
+  assert.equal(a.job.state, "pendiente_verificacion"); assert.equal(a.client.calls.close, 1); assert.equal(JSON.stringify(a.job).includes("Comprobante"), false);
+  assert.throws(() => a.flow.verify(a.id, { arrived: false }), /ya descargó el XML/); assert.throws(() => a.flow.file(a.id, "otro"), /no está disponible/);
+  const b = await filled([ready], offer([xml("999.99")])); assert.deepEqual(b.job.files, ["pdf"]); assert.match(b.job.events.at(-1).message, /no coincide/);
+  // Si la descarga falla, la factura sigue solicitada y no se pulsa nada más.
+  const c = await filled([ready], { downloadInvoice: async () => { throw new Error("Se cortó"); } }); assert.equal(c.job.state, "pendiente_verificacion"); assert.equal(c.client.calls.presses.length, 1); assert.equal(c.client.calls.close, 1);
+  let tried = 0; await filled([ready], { pressFinal: async () => uncertain, downloadInvoice: async () => { tried++; } }); assert.equal(tried, 0);
 });
 
 test("resultado incierto: no se repite solo; otro intento solo si la persona dice que no llegó y lo pide", async () => {

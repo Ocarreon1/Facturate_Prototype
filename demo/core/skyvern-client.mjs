@@ -60,6 +60,9 @@ export class SkyvernClient {
   /** Pulsa UNA vez el botón final en la página ya abierta. Ver pressFinalOverCdp. */
   async pressFinal(sessionId, opts) { return pressFinalOverCdp(await this._address(sessionId), { "x-api-key": this.apiKey }, opts); }
 
+  /** Descarga el XML y el PDF que el portal ya ofrece. Ver downloadOverCdp. */
+  async downloadInvoice(sessionId, opts) { return downloadOverCdp(await this._address(sessionId), { "x-api-key": this.apiKey }, opts); }
+
   async _address(sessionId) {
     const s = await this.getSession(sessionId);
     const u = new URL(s.browser_address || "invalid:");
@@ -227,6 +230,90 @@ export async function pressFinalOverCdp(address, headers, { label, hosts, check,
         }
         same = fresh && fresh === last ? same + 1 : 0; last = fresh;
         if (same >= 6 && !dialogs.length) return; // la página dejó de cambiar
+      }
+    });
+  } catch (e) { out.problem = e.message; }
+  return out;
+}
+
+/** Reconoce el archivo por su contenido, no por lo que diga el portal. */
+export function fileKind(bytes) {
+  if (bytes.subarray(0, 1024).includes("%PDF-")) return "pdf";
+  return /<(\w+:)?Comprobante[\s>]/.test(bytes.subarray(0, 4000).toString("utf8")) ? "xml" : null;
+}
+
+// Botones de descarga visibles. `press` pulsa el que ocupa ese lugar, sin abrir otra pestaña:
+// así la respuesta pasa por esta página y podemos guardarla.
+const downloadExpr = (kind, press = -1) => `(() => {${PAGE_LIB}
+  const own = (el) => norm([el.innerText, el.tagName === "INPUT" ? el.value : "", el.title, el.getAttribute("aria-label"), el.alt, ...[...el.querySelectorAll("img,[title]")].flatMap(x => [x.alt, x.title])].join(" "));
+  const file = (el) => norm([el.getAttribute("href"), el.id, el.getAttribute("src"), ...[...el.querySelectorAll("img")].map(x => x.getAttribute("src"))].join(" "));
+  let hits = [...new Set([...buttons(document), ...all(document, "input[type=image]").filter(seen)])].filter(el => {
+    const t = own(el); if (/cancel|elimin|correo|e-?mail|enviar|reenvi|nuev|refactur|privacidad|manual|ayuda|guia|terminos/.test(t + " " + file(el))) return false;
+    if (/facturar|generar|emitir|timbrar|solicitar|confirmar|aceptar/.test(t)) return false; // nada que pueda pedir otra factura
+    return /\\b(xml|pdf)\\b/.test(t) ? new RegExp("\\\\b${kind}\\\\b").test(t) : (!t || /descarg|download/.test(t)) && file(el).includes("${kind}");
+  });
+  hits = hits.filter(el => !hits.some(o => o !== el && el.contains(o)));
+  const el = hits[${press}];
+  if (el) {
+    if (!window.__facBlobs) {
+      window.__facBlobs = [];
+      const make = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { if (b instanceof Blob && b.size < 1e7) { const r = new FileReader(); r.onload = () => window.__facBlobs.push(String(r.result).split(",")[1] || ""); r.readAsDataURL(b); } return make(b); };
+      const go = (u) => { if (u && !/^(blob:|about:)/.test(u)) location.href = u; };
+      window.open = (u) => { go(u && String(u)); return { closed: false, focus() {}, close() {}, document: { write() {}, close() {} }, get location() { return { set href(v) { go(v); }, replace: go, assign: go }; }, set location(v) { go(v); } }; };
+    }
+    const href = el.getAttribute("href") || "";
+    if (/^data:[^,]*;base64,/.test(href)) { window.__facBlobs.push(href.split(",")[1]); return hits.length; }
+    document.querySelectorAll("form[target], a[target], base[target]").forEach(x => x.removeAttribute("target")); el.removeAttribute("target");
+    el.scrollIntoView({ block: "center" }); el.click();
+  }
+  return hits.length;
+})()`;
+const BLOBS_EXPR = "(window.__facBlobs || []).splice(0)";
+
+/**
+ * Con la factura YA emitida, pulsa los botones de descarga del portal y captura los archivos al vuelo.
+ * Nunca pulsa otra cosa. `accept(kind, bytes)` decide si el archivo es el de esta factura.
+ * Devuelve { files: { xml?, pdf? }, problem }; si algo falla, entrega lo que haya conseguido.
+ */
+export async function downloadOverCdp(address, headers, { hosts, accept = () => true, waitMs = 20_000, pollMs = 500 }) {
+  const files = {}, out = { files, problem: "" };
+  const take = (base64) => { const bytes = Buffer.from(base64, "base64"), kind = bytes.length <= 1e7 ? fileKind(bytes) : null; if (kind && !files[kind] && accept(kind, bytes)) files[kind] = bytes; return kind; };
+  try {
+    await withCdp(address, headers, waitMs * 5 + 20_000, async ({ send, onEvent }) => {
+      const { targetInfos } = await send("Target.getTargets"); let sessionId = null;
+      const run = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true, userGesture: true }, sessionId).catch(() => null))?.result?.value;
+      for (const t of targetInfos.filter(t => t.type === "page" && /^https?:/.test(t.url) && hosts.includes(new URL(t.url).host)).reverse()) {
+        ({ sessionId } = await send("Target.attachToTarget", { targetId: t.targetId, flatten: true }));
+        if (await run(downloadExpr("xml")) || await run(downloadExpr("pdf"))) break;
+        sessionId = null;
+      }
+      if (!sessionId) throw new Error("El portal no muestra botones para descargar el PDF o el XML.");
+      const mine = sessionId;
+      onEvent(async (m) => {
+        if (m.sessionId !== mine) return;
+        if (m.method === "Page.javascriptDialogOpening") return void send("Page.handleJavaScriptDialog", { accept: m.params.type === "alert" }, mine).catch(() => {});
+        if (m.method !== "Fetch.requestPaused") return;
+        const { requestId, resourceType, responseStatusCode: status, responseHeaders = [] } = m.params;
+        const head = (n) => responseHeaders.find(h => h.name.toLowerCase() === n)?.value || "";
+        let kind = null;
+        if (status === 200 && (/attachment/i.test(head("content-disposition")) || /pdf|xml|octet-stream|download/i.test(head("content-type"))) && !(Number(head("content-length")) > 1e7)) {
+          const body = await send("Fetch.getResponseBody", { requestId }, mine).catch(() => null);
+          if (body) kind = take(body.base64Encoded ? body.body : Buffer.from(body.body, "utf8").toString("base64"));
+        }
+        // Con 204 el navegador se queda en la página del portal y el otro botón sigue disponible.
+        (kind && resourceType === "Document" ? send("Fetch.fulfillRequest", { requestId, responseCode: 204 }, mine) : send("Fetch.continueRequest", { requestId }, mine)).catch(() => {});
+      });
+      await send("Page.enable", {}, mine);
+      await send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Response" }] }, mine);
+      for (const kind of ["xml", "pdf"]) {
+        const n = await run(downloadExpr(kind)) || 0;
+        // El XML se puede comprobar; el PDF no, así que con varios PDF no se adivina cuál es.
+        for (let i = 0; i < Math.min(n, kind === "xml" ? 3 : 1) && !files[kind]; i++) {
+          if (kind === "pdf" && n > 1) break;
+          await run(downloadExpr(kind, i));
+          for (const end = Date.now() + waitMs; Date.now() < end && !files[kind];) { await new Promise(r => setTimeout(r, pollMs)); for (const b of await run(BLOBS_EXPR) || []) take(b); }
+        }
       }
     });
   } catch (e) { out.problem = e.message; }
