@@ -3,11 +3,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SkyvernFlow, verifyFill, sameValue, safePortalUrl, fillPrompt } from "../core/skyvern-flow.mjs";
-import { SkyvernClient, SkyvernError, readPageOverCdp } from "../core/skyvern-client.mjs";
+import { SkyvernFlow, readOutcome, verifyFill, sameValue, safePortalUrl, fillPrompt } from "../core/skyvern-flow.mjs";
+import { SkyvernClient, SkyvernError, readPageOverCdp, pressFinalOverCdp } from "../core/skyvern-client.mjs";
 import { createApp } from "../server.mjs";
 
 const profile = { rfc: "XAXX010101000", legalName: "PERSONA DE PRUEBA", postalCode: "06600", taxRegime: "626 · Régimen Simplificado de Confianza", cfdiUse: "G03 · Gastos en general", email: "pruebas@example.invalid" };
@@ -15,16 +16,18 @@ const ticket = { portalUrl: "https://facturas.example.invalid/", merchant: "Tien
 const campos = [["rfc", "XAXX010101000"], ["ticketNumber", "10105"], ["total", "$402.00"], ["purchaseDate", "02/12/2026"]].map(([dato, valor]) => ({ dato, valor }));
 const page = { fields: ["XAXX010101000", "10105", "402.00", "02/12/2026"].map(value => ({ label: "", value })), text: "", urls: ["https://facturas.example.invalid/"] };
 const ready = { status: "completed", output: { estado: "listo_para_enviar", mensaje: "Listo", boton_final: "Facturar", campos } };
-const sent = { status: "completed", output: { resultado: "confirmado_por_portal", mensaje: "Solicitud recibida" } };
+const sent = { pressed: true, before: "Facturar", after: "Facturar\nSu factura ha sido enviada", dialogs: [], problem: "" };
 
 function fake(results, over = {}) {
-  const calls = { runs: [], cancel: 0, close: 0 };
+  const calls = { runs: [], presses: [], cancel: 0, close: 0 };
   return { calls,
     createSession: async () => ({ browser_session_id: "pbs_1", app_url: "https://app.skyvern.com/browser-session/pbs_1" }),
     runTask: async (o) => { calls.runs.push(o); return { run_id: "tsk_" + calls.runs.length, status: "queued" }; },
     getRun: async () => { const r = results[calls.runs.length - 1]; if (r instanceof Error) throw r; return r; },
     cancelRun: async () => { calls.cancel++; }, closeSession: async () => { calls.close++; },
-    readPage: async () => page, ...over };
+    readPage: async () => page,
+    // Imita al real: primero comprueba la página y solo después pulsa.
+    pressFinal: async (sessionId, o) => { const problem = o.check(page); if (problem) return { pressed: false, problem }; calls.presses.push({ sessionId, ...o }); return sent; }, ...over };
 }
 async function setup(results, over, opts = {}) {
   const client = fake(results, over);
@@ -48,29 +51,42 @@ test("llena, se detiene y NO envía sin autorización", async () => {
   assert.throws(() => flow.verify(id, { arrived: true }), /no corresponde/);
 });
 
-test("envía una vez aunque se pulse dos veces, y no declara éxito por la confirmación del portal", async () => {
-  const { flow, id, client, wait } = await filled([ready, sent]);
+test("envía una vez aunque se pulse dos veces, sin otra tarea de Skyvern, y no declara éxito por la confirmación del portal", async () => {
+  const { flow, id, client, wait } = await filled([ready]);
   flow.submit(id); assert.throws(() => flow.submit(id), /no corresponde/);
   const job = await wait();
-  assert.equal(client.calls.runs.length, 2); assert.equal(client.calls.runs[1].url, undefined); assert.equal(client.calls.runs[1].sessionId, "pbs_1");
-  assert.equal(job.state, "pendiente_verificacion"); assert.equal(client.calls.close, 1);
+  assert.equal(client.calls.runs.length, 1); assert.equal(client.calls.presses.length, 1);
+  assert.deepEqual([client.calls.presses[0].sessionId, client.calls.presses[0].label, client.calls.presses[0].hosts], ["pbs_1", "Facturar", ["facturas.example.invalid"]]);
+  assert.equal(job.state, "pendiente_verificacion"); assert.equal(job.submission.result, "confirmado_por_portal"); assert.equal(client.calls.close, 1);
   assert.equal(flow.verify(id, { arrived: true }).state, "factura_recibida");
 });
 
-test("resultado incierto: no se reintenta, y «no llegó» tampoco reenvía", async () => {
-  const { flow, id, client, wait } = await filled([ready, new SkyvernError("caído", { uncertain: true })]);
+test("resultado incierto: no se reintenta y el navegador queda abierto hasta que la persona responde", async () => {
+  let n = 0;
+  const { flow, id, client, wait } = await filled([ready], { pressFinal: async () => { n++; return { pressed: true, before: "", after: "", dialogs: [], problem: "Se cortó" }; } });
   flow.submit(id); const job = await wait();
   assert.equal(job.state, "pendiente_verificacion"); assert.equal(job.submission.result, "sin_confirmacion");
-  assert.equal(flow.verify(id, { arrived: false }).state, "sin_factura"); assert.equal(client.calls.runs.length, 2);
+  assert.equal(client.calls.close, 0); assert.ok(job.liveUrl);
+  assert.equal(flow.verify(id, { arrived: false }).state, "sin_factura"); assert.equal(n, 1); assert.equal(client.calls.close, 1);
   assert.throws(() => flow.submit(id));
 });
 
-test("la orden de envío sin respuesta queda incierta; la rechazada con claridad queda como no pulsada", async () => {
-  for (const [err, expected] of [[new SkyvernError("sin red", { uncertain: true }), "sin_confirmacion"], [new SkyvernError("sesión terminada", { status: 410 }), "no_se_pulso"]]) {
-    const s = await filled([ready]); let n = 0; s.client.runTask = async () => { n++; throw err; };
-    s.flow.submit(s.id); const job = await s.wait();
-    assert.equal(n, 1); assert.equal(job.submission.result, expected); assert.equal(job.submissionLocked, true);
-  }
+test("si los datos cambiaron o no se pudo leer la página, no pulsa", async () => {
+  const s = await filled([ready]); s.client.pressFinal = async (_, o) => ({ pressed: false, problem: o.check({ ...page, fields: [] }) });
+  s.flow.submit(s.id); let job = await s.wait();
+  assert.equal(job.submission.result, "no_se_pulso"); assert.match(job.submission.message, /cambiaron/); assert.equal(job.submissionLocked, true);
+  const t = await filled([ready], { readPage: async () => { throw new Error("x"); } });
+  t.flow.submit(t.id); job = await t.wait();
+  assert.equal(job.submission.result, "no_se_pulso"); assert.equal(t.client.calls.presses.length, 0);
+});
+
+test("interpreta la respuesta del portal sin inventar éxito", () => {
+  const r = (after, dialogs = []) => readOutcome({ pressed: true, before: "Facturar", after: "Facturar\n" + after, dialogs }).result;
+  assert.equal(r("Factura generada con éxito"), "confirmado_por_portal");
+  assert.equal(r("Error: el código postal no coincide"), "rechazado_por_portal");
+  assert.equal(r("Error: la factura enviada anteriormente"), "sin_confirmacion");
+  assert.equal(r(""), "sin_confirmacion"); assert.equal(r("¿Desea continuar?"), "sin_confirmacion");
+  assert.equal(readOutcome({ pressed: false, after: "Factura generada" }).result, "no_se_pulso");
 });
 
 test("un valor distinto bloquea el envío", async () => {
@@ -117,7 +133,8 @@ test("CAPTCHA: pide ayuda y continúa en la misma sesión", async () => {
   const { flow, id, client, job, wait } = await filled([{ status: "completed", output: { estado: "necesita_persona", mensaje: "CAPTCHA de imagen", campos: [] } }, ready]);
   assert.equal(job.state, "necesita_persona"); assert.match(job.liveUrl, /^https:\/\/app\.skyvern\.com/); assert.equal(client.calls.close, 0);
   flow.resume(id, { note: "ya lo resolví" }); assert.equal((await wait()).state, "listo_para_enviar");
-  assert.equal(client.calls.runs[1].url, undefined); assert.equal(client.calls.runs[1].sessionId, "pbs_1");
+  // Sin dirección, Skyvern abre una inventada: siempre se le da la página actual.
+  assert.equal(client.calls.runs[1].url, "https://facturas.example.invalid/"); assert.equal(client.calls.runs[1].sessionId, "pbs_1");
 });
 
 test("el rechazo del portal termina el trabajo sin envío", async () => {
@@ -127,7 +144,7 @@ test("el rechazo del portal termina el trabajo sin envío", async () => {
 
 test("un ticket ya enviado se reconoce tras reiniciar, sin guardar datos fiscales", async () => {
   const ledgerFile = join(mkdtempSync(join(tmpdir(), "fac-")), "envios.jsonl");
-  const a = await filled([ready, sent], {}, { ledgerFile }); a.flow.submit(a.id); await a.wait();
+  const a = await filled([ready], {}, { ledgerFile }); a.flow.submit(a.id); await a.wait();
   assert.doesNotMatch(readFileSync(ledgerFile, "utf8"), /XAXX|10105|example/);
   const b = await setup([ready], {}, { ledgerFile });
   assert.throws(() => b.flow.confirm(b.id, { ticket: { ...ticket, ticketNumber: "10105", purchaseDate: "02/12/2026" } }), e => e.duplicate === true);
@@ -141,9 +158,8 @@ test("detener durante el llenado cancela; durante el envío queda por verificar"
   assert.equal((await a.flow.cancel(a.id)).state, "cancelada"); await a.wait();
   assert.equal(a.flow.get(a.id).state, "cancelada"); assert.ok(a.client.calls.cancel >= 1);
 
-  const b = await filled([ready, { status: "running" }], {}, { sleep: () => new Promise(r => setTimeout(r, 2)) });
-  b.client.cancelRun = async () => { b.client.getRun = async () => ({ status: "canceled" }); };
-  b.flow.submit(b.id); await new Promise(r => setTimeout(r, 15));
+  const b = await filled([ready], { pressFinal: () => new Promise(r => setTimeout(() => r(sent), 30)) });
+  b.flow.submit(b.id); await new Promise(r => setTimeout(r, 5));
   assert.equal((await b.flow.cancel(b.id)).state, "pendiente_verificacion");
   b.flow.verify(b.id, { arrived: false }); await b.wait(); assert.equal(b.flow.get(b.id).state, "sin_factura");
 });
@@ -218,4 +234,29 @@ test("servidor: exige contraseña, bloquea otros sitios y ya no expone la lista 
     assert.equal((await fetch(base + "/api/submit", { method: "POST", headers: { ...auth, "content-type": "application/json", "sec-fetch-site": "cross-site" }, body: "{}" })).status, 403);
     assert.equal((await fetch(open + "/live")).status, 503);
   } finally { a.close(); b.close(); }
+});
+
+// Chrome real con una página sintética local. Se omite donde no hay Chrome.
+const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p));
+test("clic final en Chrome: un solo clic, solo en el portal comprobado y solo si hay un único botón", { skip: !CHROME }, async () => {
+  let hits = 0, loaded = () => {};
+  const html = (extra = "", handler = "send()") => `<!doctype html><input aria-label="RFC" value="XAXX010101000"><button disabled>Facturar</button><button style="display:none">Facturar</button><button onclick="${handler}"> Facturar </button>${extra}<p id=o></p><script>async function send(){o.textContent="Cargando...";await fetch("/hit",{method:"POST"});setTimeout(()=>o.textContent="Factura generada con éxito",300)}</script>`;
+  const pages = { "/ok": html(), "/confirma": html("", "if(confirm('¿Facturar?')){send()} if(confirm('¿Otra vez?')){send()}"), "/doble": html("<button onclick='send()'>Facturar</button>"), "/sin": "<p>Example Domain</p>" };
+  const site = http.createServer((q, r) => { if (q.url === "/hit") { hits++; return r.end("ok"); } if (q.url === "/loaded") { loaded(); return r.end("ok"); } r.setHeader("content-type", "text/html; charset=utf-8"); r.end(pages[q.url] ? pages[q.url] + "<script>addEventListener('load',()=>fetch('/loaded'))</script>" : ""); });
+  await new Promise(r => site.listen(0, "127.0.0.1", r)); const host = `127.0.0.1:${site.address().port}`;
+  const dir = mkdtempSync(join(tmpdir(), "chrome-")), chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  try {
+    const ws = await new Promise((ok, bad) => { let b = ""; chrome.stderr.on("data", d => { b += d; const m = b.match(/ws:\/\/\S+/); if (m) ok(m[0]); }); chrome.on("exit", () => bad(new Error("Chrome no abrió"))); setTimeout(() => bad(new Error("Chrome tardó")), 20_000).unref(); });
+    const api = `http://${new URL(ws).host}/json/`;
+    const run = async (path, over = {}) => {
+      const ready = new Promise(r => { loaded = r; }), t = await (await fetch(`${api}new?http://${host}${path}`, { method: "PUT" })).json(); await ready; hits = 0;
+      const r = await pressFinalOverCdp(ws, {}, { label: "Facturar", hosts: [host], check: () => "", waitMs: 4000, pollMs: 250, ...over });
+      await fetch(`${api}close/${t.id}`); return { ...r, hits };
+    };
+    const ok = await run("/ok"); assert.equal(ok.hits, 1, ok.problem); assert.equal(readOutcome(ok).result, "confirmado_por_portal");
+    const c = await run("/confirma"); assert.equal(c.hits, 1, c.problem); assert.deepEqual(c.dialogs, ["¿Facturar?", "¿Otra vez?"]);
+    for (const [path, over, why] of [["/doble", {}, /2 botones/], ["/sin", {}, /No encontré/], ["/ok", { hosts: ["otro.example.invalid"] }, /No encontré/], ["/ok", { check: () => "Los datos cambiaron" }, /cambiaron/]]) {
+      const r = await run(path, over); assert.equal(r.hits, 0); assert.equal(r.pressed, false); assert.match(r.problem, why);
+    }
+  } finally { chrome.kill(); site.closeAllConnections(); site.close(); }
 });

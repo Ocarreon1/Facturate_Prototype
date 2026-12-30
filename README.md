@@ -5,7 +5,7 @@ Copia del prototipo para comparar **Skyvern** con la versión original de Browse
 1. Anthropic lee la foto del ticket.
 2. La persona revisa y corrige los datos.
 3. Skyvern llena el portal y se detiene antes del botón final.
-4. Factúrate lee el navegador por su cuenta y compara los datos. Si algo no coincide, no permite enviar.
+4. Factúrate lee el navegador por su cuenta y compara los datos. Si algo no coincide, no permite enviar. Con tu autorización, el código (no la IA) vuelve a comprobar los datos y pulsa el botón final una sola vez.
 5. La persona autoriza y Skyvern envía **una sola vez**.
 6. Solo la persona puede confirmar que la factura llegó. Un resultado incierto no se reintenta.
 

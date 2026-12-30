@@ -161,7 +161,7 @@ function render(){
   const key=[job.id,job.state,job.liveUrl,busy].join("|");
   if(key!==drawn){
     drawn=key; const a=[];
-    if(job.state==="listo_para_enviar")a.push(btn("Autorizar y solicitar factura","primary",()=>confirm("Skyvern solicitará la factura real ante el comercio. Solo se hará una vez. ¿Continuar?")&&act("submit")));
+    if(job.state==="listo_para_enviar")a.push(btn("Autorizar y solicitar factura","primary",()=>confirm("Factúrate solicitará la factura real ante el comercio. Solo se hará una vez. ¿Continuar?")&&act("submit")));
     if(job.liveUrl&&!["revisar_datos","leyendo"].includes(job.state))a.push(el("a",{className:"btn ghost",href:job.liveUrl,target:"_blank",rel:"noopener",textContent:"Abrir el navegador en Skyvern"}));
     if(job.state==="necesita_persona")a.push(btn("Ya lo resolví, continuar","primary",()=>act("resume",{note:$("note").value})));
     if(job.state==="pendiente_verificacion")a.push(btn("Sí, recibí la factura","primary",()=>act("verify",{arrived:true})),btn("No ha llegado","ghost",()=>act("verify",{arrived:false})));
