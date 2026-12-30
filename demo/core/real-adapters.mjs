@@ -161,7 +161,7 @@ export const READER_SCHEMA = {
     "merchant", "merchantRfc", "businessAddress", "branchName", "storeCode",
     "purchaseDate", "purchaseTime", "total",
     "ticketNumber", "folio", "referencia", "paymentReference", "billingIdentifiers",
-    "portalUrl", "receiptText", "clientDataFound", "readable",
+    "paymentForm", "portalUrl", "receiptText", "clientDataFound", "readable",
   ],
   properties: {
     readable: { type: "boolean" },
@@ -193,6 +193,8 @@ export const READER_SCHEMA = {
         },
       },
     },
+    // Clave SAT de la forma de pago impresa en el ticket.
+    paymentForm: { type: ["string", "null"], enum: ["01", "03", "04", "28", null] },
     portalUrl: { type: ["string", "null"] },
     receiptText: { type: "string" },
     // Aviso de que el ticket pudiera traer datos del CLIENTE (no se usan, solo se reporta).
@@ -226,7 +228,8 @@ SEPARACION CRITICA — IDENTIFICADORES DE FACTURACION vs. VOUCHER BANCARIO / DE 
   * NUNCA incluyas CHK/check/cheque de mesa, mesero, cajero, mesa (TBL), clientes (GST), reimpresion ni datos bancarios (ARQC, AID, tarjeta, autorizacion, afiliacion, voucher) en billingIdentifiers.
 - ticketNumber: identificador principal de facturacion del ticket ("No. de Ticket", "Identificador", "TC #", "Cuenta", codigo de barras lineal si es el ID del ticket, "Folio venta", referencia de facturacion propia del ticket o numero de ticket/orden). NUNCA un voucher bancario ni un numero CHK/check/cheque.
 - folio: folio del ticket si es distinto o adicional a ticketNumber; null si no hay.
-- referencia: SOLO una referencia de facturacion propia del ticket (NUNCA de voucher bancario); null si no hay.
+- referencia: SOLO una referencia de facturacion propia del ticket (NUNCA de voucher bancario), por ejemplo el numero impreso junto a "Facturacion Electronica con RE"; null si no hay.
+- paymentForm: "01" efectivo, "03" transferencia, "04" tarjeta de credito, "28" tarjeta de debito, solo si el ticket lo dice claramente. null si dice solo "tarjeta", si hubo varios pagos o si no aparece.
 - paymentReference: Referencia / Ref. Financiera / Autorizacion del voucher de tarjeta; null si no hay.
 
 PORTAL Y TEXTO:

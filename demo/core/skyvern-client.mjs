@@ -140,35 +140,47 @@ async function readAll(send) {
 
 export const readPageOverCdp = (address, headers) => withCdp(address, headers, 25_000, ({ send }) => readAll(send));
 
-// Botones visibles y habilitados cuyo texto es EXACTAMENTE el esperado. Con `press`, solo pulsa si hay uno.
-const buttonExpr = (label, press) => `(() => {
+// Utilidades que corren dentro de la página: botones visibles y habilitados, y ventanas abiertas.
+const PAGE_LIB = `
   const norm = (v) => String(v || "").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/\\s+/g, " ").trim().toLowerCase();
-  const want = norm(${JSON.stringify(label)}), found = [];
-  const walk = (root) => {
-    for (const el of root.querySelectorAll("*")) {
-      if (el.shadowRoot) walk(el.shadowRoot);
-      if (el.tagName === "IFRAME") { try { if (el.contentDocument) walk(el.contentDocument); } catch {} }
-      if (!el.matches("button, a, input[type=submit], input[type=button], [role=button]")) continue;
-      if (norm(el.tagName === "INPUT" ? el.value : el.innerText) !== want) continue;
-      if (el.disabled || el.getAttribute("aria-disabled") === "true" || !el.getClientRects().length || getComputedStyle(el).visibility !== "visible") continue;
-      found.push(el);
-    }
-  };
-  walk(document);
+  const seen = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible";
+  const all = (root, sel, out = []) => { for (const el of root.querySelectorAll("*")) {
+    if (el.matches(sel)) out.push(el);
+    if (el.shadowRoot) all(el.shadowRoot, sel, out);
+    if (el.tagName === "IFRAME") { try { if (el.contentDocument) all(el.contentDocument, sel, out); } catch {} }
+  } return out; };
+  const labels = (el) => { if (el.tagName === "INPUT") return [norm(el.value)]; const c = el.cloneNode(true); c.querySelectorAll("mat-icon,.material-icons,i,svg").forEach(x => x.remove()); return [norm(el.innerText), norm(c.textContent)]; };
+  const buttons = (root) => all(root, "button, a, input[type=submit], input[type=button], [role=button]").filter(el => seen(el) && !el.disabled && el.getAttribute("aria-disabled") !== "true");
+  const dialogs = () => { const d = all(document, "[role=dialog], [role=alertdialog], dialog[open], .modal.show, .modal.in, .swal2-popup, mat-dialog-container").filter(el => seen(el) && el.innerText.trim());
+    return d.filter(el => !d.some(o => o !== el && o.contains(el))); };
+  const textOf = (el) => el.innerText.trim().slice(0, 6000);`;
+const buttonExpr = (label, press) => `(() => {${PAGE_LIB}
+  const found = buttons(document).filter(el => labels(el).includes(norm(${JSON.stringify(label)})));
   if (${press ? "true" : "false"} && found.length === 1) { found[0].scrollIntoView({ block: "center" }); found[0].click(); }
   return found.length;
 })()`;
+const DIALOGS_EXPR = `(() => {${PAGE_LIB} return dialogs().map(d => ({ text: textOf(d), buttons: buttons(d).map(b => labels(b).at(-1)).filter(Boolean) })); })()`;
+const dialogPressExpr = ({ text, label }) => `(() => {${PAGE_LIB}
+  const d = dialogs().filter(el => textOf(el) === ${JSON.stringify(text)}); if (d.length !== 1) return 0;
+  const b = buttons(d[0]).filter(el => labels(el).includes(norm(${JSON.stringify(label)}))); if (b.length === 1) b[0].click(); return b.length;
+})()`;
+
+const BUSY = /^\s*(cargando|procesando|espere|por favor espere|loading)/im;
+/** ¿Es la misma ventana que ya se confirmó, aunque su texto haya cambiado un poco? */
+const sameDialog = (a, b) => { const x = a.split("\n").map(l => l.trim()).filter(Boolean), y = new Set(b.split("\n").map(l => l.trim())); return x.filter(l => y.has(l)).length >= x.length * 0.6; };
 
 /**
- * Último paso, sin IA: relee la página, exige que `check(page)` la apruebe, busca un único botón
- * con el texto esperado en un sitio ya verificado (`hosts`) y lo pulsa UNA vez.
- * Devuelve { pressed, before, after, dialogs, problem }. `pressed` es true desde que se ORDENA el clic:
- * si después se corta la conexión, el resultado es incierto, nunca «no se pulsó».
+ * Último tramo, sin IA: relee la página, exige que `check(page)` la apruebe, pulsa UNA vez el único
+ * botón con el texto esperado en un sitio ya verificado (`hosts`) y sigue las confirmaciones del portal.
+ * `decide({ dialogs, fresh })` responde { press: { text, label } }, { done: true }, { stop: motivo } o {} (esperar).
+ * Cada ventana se confirma una sola vez y hay un máximo de `maxConfirms`.
+ * `pressed` es true desde que se ORDENA el primer clic: si después se corta la conexión, el resultado
+ * es incierto, nunca «no se pulsó».
  */
-export async function pressFinalOverCdp(address, headers, { label, hosts, check, waitMs = 45_000, pollMs = 1500 }) {
-  const out = { pressed: false, before: "", after: "", dialogs: [], problem: "" };
+export async function pressFinalOverCdp(address, headers, { label, hosts, check, decide = () => ({}), onStep = () => {}, waitMs = 60_000, pollMs = 1500, maxConfirms = 4 }) {
+  const out = { pressed: false, confirms: [], before: "", after: "", dialogs: [], problem: "", stopped: "" };
   try {
-    await withCdp(address, headers, waitMs + 40_000, async ({ send, onEvent }) => {
+    await withCdp(address, headers, waitMs * (maxConfirms + 1) + 40_000, async ({ send, onEvent }) => {
       const page = await readAll(send); out.before = page.text;
       const reason = check(page); if (reason) throw new Error(reason);
       const { targetInfos } = await send("Target.getTargets"), hits = [];
@@ -179,28 +191,42 @@ export async function pressFinalOverCdp(address, headers, { label, hosts, check,
       }
       if (hits.length !== 1) throw new Error(hits.length ? `Hay ${hits.length} botones «${label}» y no sé cuál es el final.` : `No encontré el botón «${label}» habilitado en el portal.`);
       const sessionId = hits[0]; let accepted = false;
+      const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true, userGesture: true }, sessionId).catch(() => null))?.result?.value;
       onEvent((m) => {
         if (m.method !== "Page.javascriptDialogOpening" || m.sessionId !== sessionId) return;
         out.dialogs.push(String(m.params.message || "").slice(0, 300));
-        // Se acepta una sola confirmación de esta misma solicitud; una segunda podría ser otro envío.
+        // Se acepta una sola confirmación nativa; una segunda podría ser otro envío.
         const accept = m.params.type === "alert" || (m.params.type === "confirm" && !accepted);
         if (m.params.type === "confirm") accepted = true;
         send("Page.handleJavaScriptDialog", { accept }, sessionId).catch(() => {});
       });
       await send("Page.enable", {}, sessionId);
+      // Las ventanas que ya estaban abiertas (cookies, avisos) no son confirmaciones de esta solicitud.
+      const handled = (await evaluate(DIALOGS_EXPR) || []).map(d => d.text);
       out.pressed = true;
-      const n = (await send("Runtime.evaluate", { expression: buttonExpr(label, true), returnByValue: true, userGesture: true }, sessionId).catch(() => null))?.result?.value;
+      const n = await evaluate(buttonExpr(label, true));
       if (typeof n === "number" && n !== 1) { out.pressed = false; throw new Error("El botón cambió antes de pulsarlo."); }
-      // Espera a que aparezca texto nuevo y deje de cambiar.
-      const end = Date.now() + waitMs; let last = null;
+      let end = Date.now() + waitMs, last = null, same = 0;
       while (Date.now() < end) {
         await new Promise(r => setTimeout(r, pollMs));
-        const text = await readAll(send).then(p => p.text).catch(() => null);
+        const text = await readAll(send).then(p => p.text).catch(() => null), open = await evaluate(DIALOGS_EXPR);
         if (text === null) continue;
         out.after = text;
-        const fresh = newLines(out.before, text).filter(l => !/^(cargando|procesando|espere|loading)/i.test(l)).join("\n");
-        if (fresh && fresh === last && !/^\s*(cargando|procesando)/im.test(text)) break;
-        last = fresh;
+        if (BUSY.test(text)) { last = null; same = 0; continue; }
+        const fresh = newLines(out.before, text).join("\n"), dialogs = (open || []).filter(d => !handled.some(h => sameDialog(h, d.text)));
+        const step = decide({ dialogs, fresh });
+        if (step.stop) { out.stopped = step.stop; return; }
+        if (step.done) return;
+        if (step.press) {
+          if (out.confirms.length >= maxConfirms) { out.stopped = "El portal pidió demasiadas confirmaciones."; return; }
+          // Se anota ANTES de pulsar: si se pierde la respuesta, esa ventana no se vuelve a pulsar.
+          handled.push(step.press.text); out.confirms.push(step.press.label);
+          if (await evaluate(dialogPressExpr(step.press)) === 0) { handled.pop(); out.confirms.pop(); continue; }
+          onStep(step.press.label); if (step.press.info) out.dialogs.push(step.press.text);
+          end = Date.now() + waitMs; last = null; same = 0; continue;
+        }
+        same = fresh && fresh === last ? same + 1 : 0; last = fresh;
+        if (same >= 6 && !dialogs.length) return; // la página dejó de cambiar
       }
     });
   } catch (e) { out.problem = e.message; }

@@ -3,22 +3,23 @@
 Copia del prototipo para comparar **Skyvern** con la versión original de Browserless (rama `master`).
 
 1. Anthropic lee la foto del ticket.
-2. La persona revisa y corrige los datos.
-3. Skyvern llena el portal y se detiene antes del botón final.
-4. Factúrate lee el navegador por su cuenta y compara los datos. Si algo no coincide, no permite enviar. Con tu autorización, el código (no la IA) vuelve a comprobar los datos y pulsa el botón final una sola vez.
-5. La persona autoriza y Skyvern envía **una sola vez**.
-6. Solo la persona puede confirmar que la factura llegó. Un resultado incierto no se reintenta.
+2. La persona revisa los datos y pulsa «Datos correctos, solicitar mi factura». Esa es su autorización para ese ticket.
+3. Skyvern llena el portal hasta el botón final.
+4. Factúrate lee el navegador por su cuenta y compara los datos. Si algo no coincide, se detiene.
+5. El código pulsa el botón final y las confirmaciones del portal, cada ventana una sola vez, comparando la vista previa.
+6. La app avisa a la persona, que revisa su correo. Si no llegó, puede pedir otro intento.
 
 | Archivo | Qué hace |
 | --- | --- |
 | `demo/core/skyvern-client.mjs` | Conexión con la API de Skyvern y lectura del navegador. |
 | `demo/core/skyvern-flow.mjs` | Estados, instrucciones, verificación y candado de envío. |
+| `demo/core/portal-hints.mjs` | Dirección y notas de portales conocidos (La Comer). |
 | `demo/server.mjs`, `demo/live.html` | Servidor y pantalla. |
 | `demo/test/skyvern.test.mjs` | Pruebas con datos sintéticos y Skyvern simulado. |
 
 Pruebas: `npm test`. Despliegue y claves: `DEPLOY.md`.
 
-**Estado:** probado solo con simulaciones; falta el primer intento con Skyvern real.
+**Estado (30 dic 2026):** primera factura real emitida (OfficeMax), con las dos últimas confirmaciones pulsadas a mano. El recorrido completo sin ayuda está probado con simulaciones; falta comprobarlo en un portal real.
 
 El motor de recetas descrito abajo sigue en el repositorio como referencia, pero esta app ya no lo usa
 (tampoco `demo/ui.html` ni `demo/review.html`).

@@ -39,8 +39,8 @@ export function createApp({ env = process.env, flow } = {}) {
       return flow.start({ bytes, mime: b.mime, profile: b.profile });
     },
     "/api/confirm": (b) => flow.confirm(b.jobId, { ticket: b.ticket, allowDuplicate: b.allowDuplicate === true }),
-    "/api/resume": (b) => flow.resume(b.jobId, { note: b.note }),
-    "/api/submit": (b) => flow.submit(b.jobId),
+    "/api/resume": (b) => flow.resume(b.jobId, { note: b.note, profile: b.profile }),
+    "/api/retry": (b) => flow.retry(b.jobId, { profile: b.profile }),
     "/api/verify": (b) => { if (typeof b.arrived !== "boolean") throw new Error("Indica si la factura llegó."); return flow.verify(b.jobId, { arrived: b.arrived }); },
     "/api/cancel": (b) => flow.cancel(b.jobId),
   };

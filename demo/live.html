@@ -106,7 +106,9 @@
       <h2>2 · Revisa el ticket</h2>
       <p class="muted" style="font-size:13px;margin-top:0">Compara con tu ticket y corrige lo que esté mal. Skyvern usará exactamente estos datos.</p>
       <div class="two" id="ticketFields"></div>
-      <button class="primary">Datos correctos, abrir el portal</button>
+      <p id="doubts" class="banner alert hidden"></p>
+      <button class="primary">Datos correctos, solicitar mi factura</button>
+      <p class="muted" style="font-size:12px">Con este botón autorizas la factura real de este ticket. La app hará lo demás y te avisará.</p>
     </form>
     <section class="card hidden" id="checkCard"><h2>Verificación antes de enviar</h2><table><tbody id="checks"></tbody></table><p id="checkNote" class="muted" style="font-size:13px"></p></section>
     <section class="card hidden" id="shotCard"><h2>Última captura de Skyvern</h2><img id="shot" alt="Captura más reciente del portal"></section>
@@ -116,7 +118,7 @@
 <script>
 const $=id=>document.getElementById(id), KEY="facturate.app3.perfil", PAGO=["01 · Efectivo", "03 · Transferencia electrónica de fondos", "04 · Tarjeta de crédito", "28 · Tarjeta de débito"];
 const LABELS={portalUrl:"Portal de facturación",merchant:"Comercio",merchantRfc:"RFC del comercio",branchName:"Sucursal",storeCode:"Número de tienda",purchaseDate:"Fecha de compra",purchaseTime:"Hora",total:"Total",ticketNumber:"Número de ticket",folio:"Folio",referencia:"Referencia de facturación",otherIds:"Otros identificadores",paymentForm:"Forma de pago"};
-const STATES={leyendo:["Leyendo el ticket","Tarda unos segundos."],revisar_datos:["Revisa los datos","Nada se ha enviado a Skyvern todavía."],abriendo:["Abriendo el navegador","Skyvern está preparando la sesión."],llenando:["Skyvern está llenando el portal","Tiene instrucción de detenerse antes de facturar."],verificando:["Verificando los datos","Se comparan con lo que muestra el portal."],necesita_persona:["Skyvern necesita ayuda",""],listo_para_enviar:["Listo para tu autorización","Todavía no se ha solicitado la factura."],enviando:["Enviando la solicitud","Se hará una sola vez."],pendiente_verificacion:["¿Llegó la factura a tu correo?","Confirma solo si recibiste el XML o el PDF correcto."],factura_recibida:["Factura recibida","Confirmada por ti."],sin_factura:["La factura no ha llegado","No se reenviará. Comprueba con el comercio si se emitió."],rechazada:["El portal rechazó el ticket",""],cancelada:["Trabajo detenido",""],error:["No se pudo continuar",""]};
+const STATES={leyendo:["Leyendo el ticket","Tarda unos segundos."],revisar_datos:["Revisa los datos","Nada se ha enviado a Skyvern todavía."],abriendo:["Abriendo el navegador","Skyvern está preparando la sesión."],llenando:["Skyvern está llenando el portal","No tienes que hacer nada. Te avisaremos."],verificando:["Verificando los datos","Se comparan con lo que muestra el portal."],necesita_persona:["Skyvern necesita ayuda",""],enviando:["Solicitando la factura","Se completan las confirmaciones del portal."],no_solicitada:["No se solicitó la factura",""],pendiente_verificacion:["Revisa tu correo: ¿llegó la factura?",""],factura_recibida:["Factura recibida","Confirmada por ti."],sin_factura:["La factura no ha llegado","Puede tardar unos minutos. Revisa también el correo no deseado antes de hacer otro intento."],rechazada:["El portal rechazó el ticket",""],cancelada:["Trabajo detenido",""],error:["No se pudo continuar",""]};
 const CHECK={comprobado:"Comprobado en el navegador",segun_skyvern:"Solo según Skyvern",no_visible:"No visible en esta pantalla",distinto:"Es distinto"};
 let job=null, timer=null, reviewed=null, busy=false;
 const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n;};
@@ -153,25 +155,28 @@ function render(){
   if(job.state==="revisar_datos"&&reviewed!==job.id){
     reviewed=job.id;
     $("ticketFields").replaceChildren(...Object.entries(LABELS).map(([k,l])=>{
-      const input=k==="paymentForm"?el("select",{},el("option",{value:"",textContent:"No la sé"}),...PAGO.map(x=>el("option",{textContent:x}))):el("input",{value:job.ticket?.[k]||""});
+      const input=k==="paymentForm"?el("select",{},el("option",{value:"",textContent:"No la sé"}),...PAGO.map(x=>el("option",{textContent:x,selected:x===job.ticket?.[k]}))):el("input",{value:job.ticket?.[k]||""});
       input.dataset.t=k; return el("label",{},el("span",{textContent:l}),input);
     }));
+    const doubts=(job.doubts||[]).map(k=>LABELS[k]); show("doubts",doubts.length>0);
+    $("doubts").textContent="Leí el ticket dos veces y no coincidió: "+doubts.join(", ")+". Compáralo con tu ticket.";
   }
+  document.title=(["pendiente_verificacion","necesita_persona","no_solicitada"].includes(job.state)?"● "+title+" · ":"")+"Factúrate";
   if(shownState!==job.state){ shownState=job.state; if(innerWidth<=900)$("state").scrollIntoView({block:"center"}); }
   const key=[job.id,job.state,job.liveUrl,busy].join("|");
   if(key!==drawn){
     drawn=key; const a=[];
-    if(job.state==="listo_para_enviar")a.push(btn("Autorizar y solicitar factura","primary",()=>confirm("Factúrate solicitará la factura real ante el comercio. Solo se hará una vez. ¿Continuar?")&&act("submit")));
     if(job.liveUrl&&!["revisar_datos","leyendo"].includes(job.state))a.push(el("a",{className:"btn ghost",href:job.liveUrl,target:"_blank",rel:"noopener",textContent:"Abrir el navegador en Skyvern"}));
-    if(job.state==="necesita_persona")a.push(btn("Ya lo resolví, continuar","primary",()=>act("resume",{note:$("note").value})));
+    if(job.state==="necesita_persona")a.push(btn("Ya lo resolví, continuar","primary",()=>act("resume",{note:$("note").value,profile:profile()})));
     if(job.state==="pendiente_verificacion")a.push(btn("Sí, recibí la factura","primary",()=>act("verify",{arrived:true})),btn("No ha llegado","ghost",()=>act("verify",{arrived:false})));
-    if(["leyendo","revisar_datos","abriendo","llenando","verificando","necesita_persona","listo_para_enviar","enviando"].includes(job.state))a.push(btn("Detener","ghost",()=>act("cancel")));
+    if(["sin_factura","no_solicitada","rechazada","cancelada"].includes(job.state)&&job.ticket)a.push(btn("Hacer otro intento","primary",()=>act("retry",{profile:profile()})));
+    if(["leyendo","revisar_datos","abriendo","llenando","verificando","necesita_persona","enviando"].includes(job.state))a.push(btn("Detener","ghost",()=>act("cancel")));
     $("actions").replaceChildren(...a);
   }
   show("checkCard",!!job.check);
   if(job.check){
     $("checks").replaceChildren(...job.check.rows.map(r=>el("tr",{},el("td",{textContent:r.label}),el("td",{className:"t-"+r.status,textContent:CHECK[r.status]}))));
-    $("checkNote").textContent=(job.check.independent?"":"No se pudo leer el navegador de forma independiente. ")+"Revisa la captura o el navegador antes de autorizar."+(job.finalButton?" Botón final: «"+job.finalButton+"».":"");
+    $("checkNote").textContent=(job.check.independent?"":"No se pudo leer el navegador de forma independiente. ")+(job.finalButton?"Botón final: «"+job.finalButton+"».":"");
   }
   show("shotCard",!!job.screenshot); if(job.screenshot&&$("shot").src!==job.screenshot)$("shot").src=job.screenshot;
   show("logCard",true);
@@ -183,7 +188,7 @@ $("startForm").onsubmit=async e=>{
   e.preventDefault(); const f=$("file").files[0];
   if(!f)return fail("Elige la foto o el PDF del ticket.");
   if(f.size>8e6)return fail("El archivo pesa más de 8 MB.");
-  if(job&&!["factura_recibida","sin_factura","rechazada","cancelada","error"].includes(job.state))return fail("Termina o detén el trabajo actual antes de empezar otro.");
+  if(job&&!["factura_recibida","sin_factura","no_solicitada","rechazada","cancelada","error"].includes(job.state))return fail("Termina o detén el trabajo actual antes de empezar otro.");
   const url=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f);});
   await call("/api/start",{imageBase64:url.split(",")[1],mime:f.type,profile:profile()});
 };
