@@ -416,7 +416,7 @@ export class SkyvernFlow {
     const r = await this.client.downloadInvoice(job.sessionId, { hosts: job.hosts, accept: (kind, bytes) => { if (kind !== "xml") return true; const ok = mine(bytes); other ||= !ok; return ok; } }).catch(e => ({ files: {}, problem: e.message }));
     job.files = r.files; if (r.files.xml) job.uuid = readCfdi(r.files.xml).uuid;
     const got = ["pdf", "xml"].filter(k => r.files[k]).map(k => k.toUpperCase());
-    this._ev(job, (got.length ? `Descargué ${got.join(" y ")}. Guárdalos ahora: la app no los conserva si se reinicia.` : "No pude descargar los archivos; búscalos en tu correo o en el portal. " + (r.problem || "")) + (other && !r.files.xml ? " El XML que ofreció el portal no coincide con el RFC o el total del ticket y no lo guardé." : ""));
+    this._ev(job, (got.length ? `Descargué ${got.join(" y ")}. Guárdalos ahora: la app no los conserva si se reinicia.${got.length < 2 && r.problem ? " Faltó un archivo. " + r.problem : ""}` : "No pude descargar los archivos; búscalos en tu correo o en el portal. " + (r.problem || "")) + (other && !r.files.xml ? " El XML que ofreció el portal no coincide con el RFC o el total del ticket y no lo guardé." : ""));
   }
   /** Archivo descargado, para entregarlo a la persona. */
   file(id, kind) {

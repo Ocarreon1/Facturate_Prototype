@@ -2,6 +2,8 @@
 // Sin dependencias. La clave vive solo en el servidor y nunca se escribe en mensajes ni registros.
 // Referencia: https://www.skyvern.com/docs (POST /v1/run/tasks, /v1/browser_sessions, GET /v1/runs/{id}).
 
+import { inflateRawSync } from "node:zlib";
+
 const BASE = "https://api.skyvern.com";
 export const TERMINAL = new Set(["completed", "failed", "terminated", "timed_out", "canceled"]);
 
@@ -242,13 +244,28 @@ export function fileKind(bytes) {
   return /<(\w+:)?Comprobante[\s>]/.test(bytes.subarray(0, 4000).toString("utf8")) ? "xml" : null;
 }
 
+/** Archivos XML y PDF dentro de un ZIP (hasta 10, de 10 MB cada uno). Un ZIP dañado devuelve lo que se pueda leer. */
+export function unzip(b) {
+  const out = [];
+  try {
+    const end = b.lastIndexOf(Buffer.from("PK\x05\x06", "latin1")); if (end < 0) return out;
+    for (let i = 0, p = b.readUInt32LE(end + 16); i < Math.min(b.readUInt16LE(end + 10), 10) && b.readUInt32LE(p) === 0x02014b50; i++) {
+      const method = b.readUInt16LE(p + 10), size = b.readUInt32LE(p + 20), at = b.readUInt32LE(p + 42), start = at + 30 + b.readUInt16LE(at + 26) + b.readUInt16LE(at + 28), raw = b.subarray(start, start + size);
+      if (method === 0) out.push(Buffer.from(raw)); else if (method === 8) out.push(inflateRawSync(raw, { maxOutputLength: 1e7 }));
+      p += 46 + b.readUInt16LE(p + 28) + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32);
+    }
+  } catch { /* lo ya leído sigue sirviendo */ }
+  return out;
+}
+
 // Botones de descarga visibles. `press` pulsa el que ocupa ese lugar, sin abrir otra pestaña:
 // así la respuesta pasa por esta página y podemos guardarla.
 const downloadExpr = (kind, press = -1) => `(() => {${PAGE_LIB}
   const own = (el) => norm([el.innerText, el.tagName === "INPUT" ? el.value : "", el.title, el.getAttribute("aria-label"), el.alt, ...[...el.querySelectorAll("img,[title]")].flatMap(x => [x.alt, x.title])].join(" "));
   const file = (el) => norm([el.getAttribute("href"), el.id, el.getAttribute("src"), ...[...el.querySelectorAll("img")].map(x => x.getAttribute("src"))].join(" "));
   let hits = [...new Set([...buttons(document), ...all(document, "input[type=image]").filter(seen)])].filter(el => {
-    const t = own(el); if (/cancel|elimin|correo|e-?mail|enviar|reenvi|nuev|refactur|privacidad|manual|ayuda|guia|terminos/.test(t + " " + file(el))) return false;
+    // Edicom llama «fuente» al XML.
+    const t = own(el).replace(/\\b(descargar|download) (archivo |fichero )?(fuente|source)\\b/, "$& xml"); if (/cancel|elimin|correo|e-?mail|enviar|reenvi|nuev|refactur|privacidad|manual|ayuda|guia|terminos/.test(t + " " + file(el))) return false;
     if (/facturar|generar|emitir|timbrar|solicitar|confirmar|aceptar/.test(t)) return false; // nada que pueda pedir otra factura
     return /\\b(xml|pdf)\\b/.test(t) ? new RegExp("\\\\b${kind}\\\\b").test(t) : (!t || /descarg|download/.test(t)) && file(el).includes("${kind}");
   });
@@ -276,9 +293,16 @@ const BLOBS_EXPR = "(window.__facBlobs || []).splice(0)";
  * Nunca pulsa otra cosa. `accept(kind, bytes)` decide si el archivo es el de esta factura.
  * Devuelve { files: { xml?, pdf? }, problem }; si algo falla, entrega lo que haya conseguido.
  */
-export async function downloadOverCdp(address, headers, { hosts, accept = () => true, waitMs = 20_000, pollMs = 500 }) {
-  const files = {}, out = { files, problem: "" };
-  const take = (base64) => { const bytes = Buffer.from(base64, "base64"), kind = bytes.length <= 1e7 ? fileKind(bytes) : null; if (kind && !files[kind] && accept(kind, bytes)) files[kind] = bytes; return kind; };
+export async function downloadOverCdp(address, headers, { hosts, accept = () => true, waitMs = 45_000, pollMs = 500 }) {
+  const files = {}, out = { files, problem: "" }, odd = new Set(), pressed = [];
+  const take = (base64) => {
+    const bytes = Buffer.from(base64, "base64"); if (bytes.length > 1e7) return null;
+    let found = null;
+    for (const b of bytes.subarray(0, 2).toString("latin1") === "PK" ? unzip(bytes) : [bytes]) { const kind = fileKind(b); if (!kind) continue; found = kind; if (!files[kind] && accept(kind, b)) files[kind] = b; }
+    // Solo tipo y tamaño, nunca el contenido: sirve para saber qué entregó el portal.
+    if (!found) odd.add(`${bytes.subarray(0, 4).toString("latin1").replace(/[^\x20-\x7e]/g, ".")} (${bytes.length} bytes)`);
+    return found;
+  };
   try {
     await withCdp(address, headers, waitMs * 5 + 20_000, async ({ send, onEvent }) => {
       const { targetInfos } = await send("Target.getTargets"); let sessionId = null;
@@ -307,15 +331,19 @@ export async function downloadOverCdp(address, headers, { hosts, accept = () => 
       await send("Page.enable", {}, mine);
       await send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Response" }] }, mine);
       for (const kind of ["xml", "pdf"]) {
-        const n = await run(downloadExpr(kind)) || 0;
+        if (files[kind]) continue; // ya venía en el ZIP
+        // Mientras prepara un archivo, el portal puede esconder los botones.
+        let n = 0;
+        for (const end = Date.now() + (pressed.length ? waitMs / 3 : 0); !(n = await run(downloadExpr(kind)) || 0) && Date.now() < end;) await new Promise(r => setTimeout(r, pollMs));
         // El XML se puede comprobar; el PDF no, así que con varios PDF no se adivina cuál es.
         for (let i = 0; i < Math.min(n, kind === "xml" ? 3 : 1) && !files[kind]; i++) {
           if (kind === "pdf" && n > 1) break;
-          await run(downloadExpr(kind, i));
+          pressed.push(kind); await run(downloadExpr(kind, i));
           for (const end = Date.now() + waitMs; Date.now() < end && !files[kind];) { await new Promise(r => setTimeout(r, pollMs)); for (const b of await run(BLOBS_EXPR) || []) take(b); }
         }
       }
     });
+    if (!files.xml || !files.pdf) out.problem = `Pulsé: ${pressed.join(", ") || "nada"}.` + (odd.size ? ` Recibí algo que no reconozco: ${[...odd].slice(0, 3).join(", ")}.` : "");
   } catch (e) { out.problem = e.message; }
   return out;
 }
