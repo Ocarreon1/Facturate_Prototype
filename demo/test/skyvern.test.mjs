@@ -115,6 +115,18 @@ test("lectura: usa la referencia impresa, la forma de pago y señala lo que no c
   assert.deepEqual(flow.get(id).doubts, ["total"]);
 });
 
+test("lectura: el esquema respeta los límites de Anthropic y el error dice la causa sin mostrar el ticket", async () => {
+  const { READER_SCHEMA } = await import("../core/real-adapters.mjs"); let unions = 0;
+  const walk = (o) => { if (!o || typeof o !== "object") return; if (Array.isArray(o.type) || o.anyOf) { unions++; assert.equal(o.enum, undefined, "enum junto a una lista de tipos"); } Object.values(o).forEach(walk); };
+  walk(READER_SCHEMA); assert.ok(unions <= 16);
+  const log = console.error, lines = []; console.error = (...a) => lines.push(a.join(" "));
+  try {
+    const { flow, id, client } = await setup([], {}, { readTicket: async () => { throw new Error('Anthropic 400: {"error":{"message":"esquema no válido"}}'); } });
+    assert.equal(flow.get(id).state, "error"); assert.match(flow.get(id).events.at(-1).message, /no aceptó la solicitud/); assert.equal(client.calls.runs.length, 0);
+    assert.match(lines.join(), /400 esquema no válido/);
+  } finally { console.error = log; }
+});
+
 test("datos fiscales distintos o ticket ya facturado: se detiene sin solicitar", async () => {
   const a = await filled([{ status: "completed", output: { estado: "datos_distintos", mensaje: "El portal muestra otro código postal", campos: [] } }, ready]);
   assert.equal(a.job.state, "necesita_persona"); assert.equal(a.client.calls.presses.length, 0);

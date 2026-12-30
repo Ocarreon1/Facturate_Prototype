@@ -273,7 +273,13 @@ export class SkyvernFlow {
       if (other) { const b = ticketFrom(other); job.doubts = Object.keys(TICKET_LABELS).filter(k => ["storeCode", "purchaseDate", "total", "ticketNumber", "folio", "referencia", "otherIds", "paymentForm"].includes(k) && code(job.ticket[k]) !== code(b[k])); }
       if (manual) this._ev(job, manual.instructions);
       this._set(job, "revisar_datos", job.ticket.portalUrl ? "Ticket leído. Revisa los datos antes de continuar." : "Ticket leído, pero no encontré la liga de facturación. Escríbela para continuar.");
-    } catch { if (!job.cancelled) this._set(job, "error", "No se pudo leer el ticket. Revisa la foto y la clave de Anthropic."); }
+    } catch (e) {
+      // El motivo técnico va al registro del servidor (solo código y mensaje de Anthropic, nunca el contenido del ticket).
+      const api = String(e?.message || "").match(/^Anthropic (\d+): ([\s\S]*)/), status = api?.[1];
+      console.error("Lectura del ticket:", api ? `Anthropic ${status} ${(api[2].match(/"message"\s*:\s*"([^"]{0,200})/) || [])[1] || ""}` : e?.name || "Error");
+      const why = status === "400" ? "Anthropic no aceptó la solicitud. Es un problema de la app o del archivo; revisa el registro." : /^(401|403)$/.test(status) ? "Revisa la clave de Anthropic." : /^(429|5\d\d)$/.test(status) ? "Anthropic está ocupado. Intenta de nuevo en un minuto." : "Revisa la foto e intenta de nuevo.";
+      if (!job.cancelled) this._set(job, "error", "No se pudo leer el ticket. " + why);
+    }
   }
 
   // 2) La persona confirma los datos: esa es su autorización para solicitar ESTA factura. Lo demás es automático.
