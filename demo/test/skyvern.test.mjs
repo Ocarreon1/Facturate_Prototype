@@ -108,6 +108,14 @@ test("La Comer: corrige la dirección, exige 22 dígitos y avisa que «Enviar» 
   assert.equal(verifyFill({ expected: { ...t, ...profile }, page: { fields: [{ label: "", value: n }], text: "", urls: ["https://www.lacomer.com.mx/x/#/lacomer/XAXX010101000/ticket"] } }).ok, true);
 });
 
+test("reconoce «timbrado correctamente» y no lo confunde con un fallo", () => {
+  const see = (after) => readOutcome({ pressed: true, before: "", after }).result;
+  assert.equal(see("Ticket timbrado correctamente\nDescargar:\nPDF XML\nFinalizar proceso"), "confirmado_por_portal");
+  assert.equal(see("Error: el ticket no fue timbrado correctamente"), "sin_confirmacion");
+  assert.notEqual(see("La factura no ha sido generada"), "confirmado_por_portal");
+  assert.equal(see("El ticket no pudo ser timbrado correctamente"), "sin_confirmacion");
+});
+
 test("La Comer: el aviso al consultar el ticket es un rechazo seguro, sin factura", async () => {
   const n = "1234567890123456789012", t = { merchant: "La Comer", total: "100.00", ticketNumber: n, portalUrl: "https://www.lacomer.com.mx/emision-cfdiwebangular/#/lacomer" };
   const text = "i\nAviso al consultar ticket\nTransacción de mes o meses pasados\nListo", dialogs = [{ text, buttons: ["listo"] }];

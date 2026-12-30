@@ -175,8 +175,8 @@ export const FILL_SCHEMA = {
   },
 };
 
-const BAD = /\b(error|rechaz\w*|invalid\w*|incorrect\w*|fallo|no se (pudo|puede|genero|emitio)|no (coincide|corresponde|es posible|fue posible|existe|disponible)|intente)\b/;
-const GOOD = /\b(exito\w*|factura (generada|emitida|enviada)|(ha sido|se ha|fue) (generad[oa]|emitid[oa]|enviad[oa]|facturado|timbrad[oa])|se (genero|emitio|envio)|folio fiscal|uuid|descargar xml)\b|\b(pdf|xml)\b.{0,60}\bdisponibles?\b/;
+const BAD = /\b(error|rechaz\w*|invalid\w*|incorrect\w*|fallo|no se (pudo|puede|genero|emitio|ha)|no (fue|pudo|ha|han|ha sido)|no (coincide|corresponde|es posible|fue posible|existe|disponible)|intente)\b/;
+const GOOD = /\b(exito\w*|factura (generada|emitida|enviada)|(ha sido|se ha|fue) (generad[oa]|emitid[oa]|enviad[oa]|facturado|timbrad[oa])|(generad|emitid|enviad|facturad|timbrad)[oa] (correctamente|con exito|exitosamente)|se (genero|emitio|envio)|folio fiscal|uuid|descargar xml)\b|\b(pdf|xml)\b.{0,60}\bdisponibles?\b/;
 const verdict = (text) => { const t = plain(text), bad = BAD.test(t), good = GOOD.test(t); return bad && !good ? "rechazado_por_portal" : good && !bad ? "confirmado_por_portal" : ""; };
 
 // «En proceso» solo cuenta cuando la página ya terminó de cambiar: antes, cerrar el navegador podría cortar la solicitud.

@@ -19,7 +19,7 @@ Copia del prototipo para comparar **Skyvern** con la versión original de Browse
 
 Pruebas: `npm test`. Despliegue y claves: `DEPLOY.md`.
 
-**Estado (30 dic 2026):** primera factura real emitida (OfficeMax), con las dos últimas confirmaciones pulsadas a mano. El recorrido completo sin ayuda está probado con simulaciones; falta comprobarlo en un portal real.
+**Estado (30 dic 2026):** primera factura real emitida (OfficeMax), con las dos últimas confirmaciones pulsadas a mano. Segunda factura real (C&A), de principio a fin sin ayuda en el portal; se corrigieron a mano la dirección del portal y el número de ticket antes de confirmar.
 
 El motor de recetas descrito abajo sigue en el repositorio como referencia, pero esta app ya no lo usa
 (tampoco `demo/ui.html` ni `demo/review.html`).
