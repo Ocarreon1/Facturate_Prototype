@@ -107,14 +107,18 @@ export function verifyFill({ expected, reported = [], page = null }) {
     rows.push({ key, label: PROFILE_LABELS[key] || TICKET_LABELS[key], status });
   }
   const problems = rows.filter(r => r.status === "distinto").map(r => `${r.label}: el portal muestra otro valor`);
+  const merchant = alnum(expected.merchantRfc), usesMerchant = merchant && merchant !== alnum(expected.rfc)
+    && (page?.fields.some(f => alnum(f.value) === merchant) || new RegExp(`rfc[^a-z0-9]{0,5}${merchant}`).test(plain(page?.text)));
+  if (usesMerchant) problems.push("El portal tiene el RFC del comercio en lugar del RFC del cliente");
   if (!rows.some(r => r.key === "rfc" && ["comprobado", "segun_skyvern"].includes(r.status))) problems.push("No se pudo ver el RFC del cliente en el portal");
   if (!rows.some(r => ["ticketNumber", "folio", "referencia", "otherIds"].includes(r.key) && ["comprobado", "segun_skyvern"].includes(r.status))) problems.push("No se pudo ver el identificador del ticket en el portal");
   return { rows, independent: Boolean(page), ok: problems.length === 0, problems };
 }
 
 // ── Instrucciones para Skyvern ──────────────────────────────────────────────
+// El RFC del comercio NO se envía: en OfficeMax, Skyvern lo escribió en el campo del cliente.
 const dataBlock = (ticket, profile) => [
-  "DATOS DEL TICKET:", ...Object.entries(ticket).filter(([k]) => k !== "portalUrl").map(([k, v]) => `- ${TICKET_LABELS[k]} [${k}]: ${v}`),
+  "DATOS DEL TICKET:", ...Object.entries(ticket).filter(([k]) => !["portalUrl", "merchantRfc"].includes(k)).map(([k, v]) => `- ${TICKET_LABELS[k]} [${k}]: ${v}`),
   "DATOS DEL CLIENTE (receptor):", ...Object.entries(profile).map(([k, v]) => `- ${PROFILE_LABELS[k]} [${k}]: ${v}`),
 ].join("\n");
 
@@ -133,6 +137,8 @@ REGLAS:
 6. Después de escribir, revisa que cada campo conserve el valor completo; corrige los recortados.
 7. Si falta un dato obligatorio que no está en la lista, detente y repórtalo como falta_dato.
 8. Si el portal rechaza el ticket, detente y repórtalo como rechazado con su mensaje textual.
+9. Todo campo «RFC» que pida el portal, también en la primera pantalla junto al ticket, es el del CLIENTE: ${profile.rfc}. Nunca escribas el RFC del comercio, aunque aparezca en el sitio o en un ticket de ejemplo.
+10. Si después de escribir el RFC el portal muestra datos fiscales de otra empresa, no los modifiques: detente y repórtalo como necesita_persona.
 
 TERMINA (COMPLETE) cuando todo esté lleno y solo falte el botón final, o cuando ocurra una de las situaciones anteriores. En "campos" reporta cada dato que escribiste o que el portal muestra, con el valor EXACTO que se ve en la pantalla, no el de esta lista. En "boton_final" copia el texto del botón que faltaría pulsar.`;
 }

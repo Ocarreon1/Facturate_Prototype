@@ -90,6 +90,17 @@ test("detecta el ticket recortado aunque Skyvern diga que está completo", () =>
   assert.equal(verifyFill({ expected, reported: [], page: null }).ok, false);
 });
 
+test("el RFC del comercio no se envía a Skyvern y, si aparece como receptor, bloquea", () => {
+  const t = { ...ticket, merchantRfc: "AAA010101AAA" }, prompt = fillPrompt({ ticket: t, profile });
+  assert.doesNotMatch(prompt, /AAA010101AAA/); assert.match(prompt, /es el del CLIENTE: XAXX010101000/);
+  const expected = { ...t, ...profile };
+  for (const bad of [{ ...page, text: "Referencia: 10105 RFC: AAA010101AAA Importe: 402.00" }, { ...page, fields: [...page.fields, { label: "RFC", value: "AAA010101AAA" }] }]) {
+    const r = verifyFill({ expected, reported: campos, page: bad });
+    assert.equal(r.ok, false); assert.match(r.problems.join(), /RFC del comercio/);
+  }
+  assert.equal(verifyFill({ expected, reported: campos, page }).ok, true);
+});
+
 test("compara formatos equivalentes sin aceptar valores distintos", () => {
   assert.ok(sameValue("taxRegime", profile.taxRegime, "626 - Régimen Simplificado de Confianza"));
   assert.ok(sameValue("cfdiUse", profile.cfdiUse, "Gastos en general")); assert.ok(!sameValue("cfdiUse", profile.cfdiUse, "G01"));
