@@ -108,6 +108,16 @@ test("La Comer: corrige la dirección, exige 22 dígitos y avisa que «Enviar» 
   assert.equal(verifyFill({ expected: { ...t, ...profile }, page: { fields: [{ label: "", value: n }], text: "", urls: ["https://www.lacomer.com.mx/x/#/lacomer/XAXX010101000/ticket"] } }).ok, true);
 });
 
+test("conexión: sin proxy si el portal usa otro puerto, y un solo cambio si el proxy falla antes de cargar", async () => {
+  const blocked = { status: "failed", failure_reason: "net::ERR_SOCKS_CONNECTION_FAILED", output: { estado: "necesita_persona", mensaje: "No abrió", campos: [] } };
+  const run = async (replies, t = ticket) => { const used = []; const s = await setup(replies, { createSession: async (o) => { used.push(o.proxyLocation); return { browser_session_id: "pbs_" + used.length, app_url: "https://app.skyvern.com/browser-session/x" }; } }); s.flow.confirm(s.id, { ticket: t }); return { ...s, used, job: await s.wait() }; };
+  const a = await run([ready], { ...ticket, portalUrl: "https://facturas.example.invalid:9308/facturar/" }); assert.deepEqual(a.used, ["NONE"]);
+  const b = await run([blocked, ready]); assert.deepEqual(b.used, ["RESIDENTIAL_MX", "NONE"]); assert.equal(b.client.calls.presses.length, 1); assert.equal(b.job.state, "pendiente_verificacion");
+  const c = await run([blocked, blocked, ready]); assert.equal(c.used.length, 2); assert.equal(c.job.state, "necesita_persona"); assert.equal(c.client.calls.presses.length, 0);
+  // Si ya se había escrito algo, no se vuelve a empezar solo.
+  const d = await run([{ ...blocked, output: { ...blocked.output, campos: [{ dato: "rfc", valor: "XAXX010101000" }] } }, ready]); assert.equal(d.used.length, 1); assert.equal(d.client.calls.presses.length, 0);
+});
+
 test("reconoce «timbrado correctamente» y no lo confunde con un fallo", () => {
   const see = (after) => readOutcome({ pressed: true, before: "", after }).result;
   assert.equal(see("Ticket timbrado correctamente\nDescargar:\nPDF XML\nFinalizar proceso"), "confirmado_por_portal");

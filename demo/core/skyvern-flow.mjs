@@ -302,7 +302,9 @@ export class SkyvernFlow {
   }
   async _open(job) {
     try {
-      const proxy = this.env.SKYVERN_PROXY_LOCATION || "RESIDENTIAL_MX";
+      // Con un puerto poco común (como :9308) la salida residencial no conecta: se abre sin proxy.
+      const proxy = job.noProxy || new URL(job.ticket.portalUrl).port ? "none" : this.env.SKYVERN_PROXY_LOCATION || "RESIDENTIAL_MX";
+      job.noProxy = /^none$/i.test(proxy);
       const s = await this.client.createSession({ timeoutMinutes: 60, proxyLocation: /^none$/i.test(proxy) ? "NONE" : proxy });
       job.sessionId = s.browser_session_id; job.liveUrl = skyvernAppUrl(s.app_url);
       if (!job.sessionId) throw new Error("Skyvern no devolvió la sesión.");
@@ -324,6 +326,13 @@ export class SkyvernFlow {
       return this._set(job, "pendiente_verificacion", "ATENCIÓN: Skyvern reporta que la factura ya se solicitó antes de comprobar los datos. Revisa tu correo y compara la factura.");
     }
     if (run.status !== "completed" || !out.estado) {
+      // El proxy falló y la página nunca cargó: se cambia de conexión una sola vez. Nada se llenó ni se envió.
+      if (!resume && !job.noProxy && !job.submissionLocked && /ERR_(SOCKS|PROXY|TUNNEL)_/.test(`${out.mensaje || ""} ${run.failure_reason || ""}`) && !out.campos?.length) {
+        this._ev(job, "La conexión de Skyvern no llegó al portal. Pruebo una vez con otra conexión.");
+        await this._close(job); job.sessionId = null; job.liveUrl = null; job.closed = false; job.noProxy = true;
+        if (job.cancelled) return;
+        return this._open(job);
+      }
       job.needs = { kind: "detenido", message: this._redact(job, out.mensaje || run.failure_reason || "Skyvern se detuvo sin explicar la razón.") };
       return this._set(job, "necesita_persona", `Skyvern se detuvo (${run.status}). ${job.needs.message}`);
     }
