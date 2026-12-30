@@ -108,6 +108,14 @@ test("La Comer: corrige la dirección, exige 22 dígitos y avisa que «Enviar» 
   assert.equal(verifyFill({ expected: { ...t, ...profile }, page: { fields: [{ label: "", value: n }], text: "", urls: ["https://www.lacomer.com.mx/x/#/lacomer/XAXX010101000/ticket"] } }).ok, true);
 });
 
+test("dirección: respeta http solo cuando el ticket lo imprime así", () => {
+  const f = (portalUrl, receiptText) => ticketFrom({ merchant: "Gasolinera", total: "10.00", billingIdentifiers: [], portalUrl, receiptText }).portalUrl;
+  assert.equal(f("https://gas.example.invalid:8088/FE/", "factura en linea:\nhttp://gas.example.invalid:8088/\nFE/"), "http://gas.example.invalid:8088/FE/");
+  assert.equal(f("https://gas.example.invalid/FE/", "https://gas.example.invalid/FE/"), "https://gas.example.invalid/FE/");
+  assert.equal(f("https://gas.example.invalid/FE/", "www.gas.example.invalid"), "https://gas.example.invalid/FE/");
+  assert.equal(f("https://gas.example.invalid/FE/", "http://otro.example.invalid/FE/"), "https://gas.example.invalid/FE/");
+});
+
 test("conexión: sin proxy si el portal usa otro puerto, y un solo cambio si el proxy falla antes de cargar", async () => {
   const blocked = { status: "failed", failure_reason: "net::ERR_SOCKS_CONNECTION_FAILED", output: { estado: "necesita_persona", mensaje: "No abrió", campos: [] } };
   const run = async (replies, t = ticket) => { const used = []; const s = await setup(replies, { createSession: async (o) => { used.push(o.proxyLocation); return { browser_session_id: "pbs_" + used.length, app_url: "https://app.skyvern.com/browser-session/x" }; } }); s.flow.confirm(s.id, { ticket: t }); return { ...s, used, job: await s.wait() }; };

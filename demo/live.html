@@ -134,20 +134,20 @@ async function call(path,data){
   try{
     const r=await fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)}), j=await r.json();
     if(!r.ok){ if(!j.duplicate)fail(j.error); return j; }
-    job=j.job; return j;
+    job=j.job; try{localStorage.setItem(KEY+"-job",job.id);}catch{} return j;
   }catch{ fail("No hubo respuesta del servidor. Espera a que se actualice el estado antes de volver a intentar."); return null; }
   finally{ busy=false; document.querySelectorAll("button").forEach(b=>b.disabled=false); render(); }
 }
 async function poll(){
   clearTimeout(timer);
-  if(job&&!busy){ try{ const r=await fetch("/api/job?id="+encodeURIComponent(job.id)), j=await r.json(); if(r.ok&&!busy){job=j.job;render();} else if(!r.ok) fail(j.error); }catch{} }
+  if(job&&!busy){ try{ const r=await fetch("/api/job?id="+encodeURIComponent(job.id)), j=await r.json(); if(r.ok&&!busy){job=j.job;render();} else if(!busy&&/No encontré ese trabajo/.test(j.error||"")){ try{localStorage.removeItem(KEY+"-job");sessionStorage.setItem("perdido","1");}catch{} location.reload(); return; } else if(!r.ok) fail(j.error); }catch{} }
   timer=setTimeout(poll,2500);
 }
 const btn=(text,cls,fn)=>el("button",{type:"button",className:cls,textContent:text,onclick:fn});
 const act=(name,extra={})=>call("/api/"+name,{jobId:job.id,...extra});
 let drawn="", shownState="";
 function render(){
-  if(!job)return;
+  if(!job?.events)return;
   const [title,note]=STATES[job.state]||[job.state,""];
   $("state").textContent=title;
   $("stateNote").textContent=(job.needs?.message||note||job.events.at(-1)?.message||"")+(job.state==="pendiente_verificacion"&&job.submission?" El portal: "+(job.submission.message||"sin mensaje")+(job.submission.reference?" (folio "+job.submission.reference+")":""):"");
@@ -198,6 +198,11 @@ $("reviewForm").onsubmit=async e=>{
   if(r?.duplicate){ if(confirm(r.error+"\n\n¿Ya lo comprobaste y quieres continuar?"))await act("confirm",{ticket,allowDuplicate:true}); }
 };
 fetch("/api/state").then(r=>r.json()).then(s=>{$("ready").textContent=s.ready?"Claves configuradas":"Falta en el servidor: "+[!s.hasAnthropic&&"ANTHROPIC_API_KEY",!s.hasSkyvern&&"SKYVERN_API_KEY"].filter(Boolean).join(" y ");}).catch(()=>{$("ready").textContent="Sin conexión con el servidor";});
+// Al recargar se recupera el ticket en curso; si el servidor lo perdió, se avisa.
+try{
+  if(sessionStorage.getItem("perdido")){sessionStorage.removeItem("perdido");fail("La app se reinició y perdió el seguimiento del ticket anterior. Revisa tu correo antes de volver a pedir esa factura.");}
+  const id=localStorage.getItem(KEY+"-job"); if(id)job={id,state:"recuperando"};
+}catch{}
 poll();
 </script>
 </body>

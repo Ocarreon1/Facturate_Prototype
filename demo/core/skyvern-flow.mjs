@@ -48,6 +48,8 @@ export function ticketFrom(fields) {
   const ids = (fields.billingIdentifiers || []).filter(b => b?.value), out = { ...fields, paymentForm: PAYMENT[fields.paymentForm] || "" };
   if (!out.referencia) out.referencia = ids.find(b => b.kind === "reference" || /factura|referencia/i.test(b.label || ""))?.value;
   const hint = portalHint(out);
+  // Hay portales pequeños que solo responden en http. Si el ticket lo imprime así, se respeta; nunca se baja por suposición.
+  try { const u = new URL(out.portalUrl); if (u.protocol === "https:" && plain(fields.receiptText).replace(/\s/g, "").includes("http://" + u.host)) { const port = u.port; u.protocol = "http:"; u.port = port; out.portalUrl = u.href; } } catch { /* sin liga válida */ }
   if (hint) {
     out.portalUrl = hint.url;
     const long = [out.ticketNumber, out.folio, out.referencia, ...ids.map(b => b.value), ...(String(fields.receiptText || "").match(/\d[\d ]{20,}\d/g) || [])].map(v => String(v ?? "").replace(/[\s-]/g, "")).find(v => new RegExp(`^\\d{${hint.digits}}$`).test(v));
@@ -161,6 +163,7 @@ REGLAS:
 11. Si el portal ya tiene guardados el nombre, código postal o régimen de ESTE cliente y alguno es distinto al de la lista, no lo cambies: detente y repórtalo como datos_distintos, diciendo qué valor muestra el portal.
 12. Si el correo guardado es otro, escribe el del cliente cuando el campo se pueda editar. Si no se puede, continúa y repórtalo en "campos".
 13. Si el portal dice que el ticket ya fue facturado, detente y repórtalo como ya_facturado con su mensaje textual.
+14. Si la página no abre después de dos intentos, detente y repórtalo como necesita_persona con el error del navegador.
 
 TERMINA (COMPLETE) cuando todo esté lleno y solo falte el botón final, o cuando ocurra una de las situaciones anteriores. En "campos" reporta cada dato que escribiste o que el portal mostró en cualquiera de sus pantallas, con el valor EXACTO que se ve en la pantalla, no el de esta lista. En "boton_final" copia el texto del botón que faltaría pulsar.`;
 }
