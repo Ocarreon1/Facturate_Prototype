@@ -108,6 +108,17 @@ test("La Comer: corrige la dirección, exige 22 dígitos y avisa que «Enviar» 
   assert.equal(verifyFill({ expected: { ...t, ...profile }, page: { fields: [{ label: "", value: n }], text: "", urls: ["https://www.lacomer.com.mx/x/#/lacomer/XAXX010101000/ticket"] } }).ok, true);
 });
 
+test("La Comer: el aviso al consultar el ticket es un rechazo seguro, sin factura", async () => {
+  const n = "1234567890123456789012", t = { merchant: "La Comer", total: "100.00", ticketNumber: n, portalUrl: "https://www.lacomer.com.mx/emision-cfdiwebangular/#/lacomer" };
+  const text = "i\nAviso al consultar ticket\nTransacción de mes o meses pasados\nListo", dialogs = [{ text, buttons: ["listo"] }];
+  assert.ok(nextStep({ dialogs, fresh: text }, { ticket: t, profile }).done); assert.ok(nextStep({ dialogs, fresh: text }, data).stop); // en otro portal sigue siendo desconocida
+  const run = async (extra) => { const s = await setup([{ status: "completed", output: { estado: "listo_para_enviar", mensaje: "", boton_final: "Enviar", campos: [] } }], { readPage: async () => ({ fields: [{ label: "Ticket", value: n }], text: "", urls: ["https://www.lacomer.com.mx/x/#/lacomer/XAXX010101000/ticket"] }), pressFinal: async () => ({ pressed: true, before: "", after: text, dialogs: [], confirms: [], ...extra }) });
+    s.flow.confirm(s.id, { ticket: t }); return { ...s, job: await s.wait() }; };
+  const a = await run(); assert.equal(a.job.state, "rechazada"); assert.equal(a.job.submission.result, "rechazado_antes_de_facturar"); assert.match(a.job.events.at(-1).message, /no se emitió factura.*mes anterior/); assert.equal(a.client.calls.close, 1);
+  // Si ya se había confirmado algo, el resultado sigue siendo incierto.
+  assert.equal((await run({ confirms: ["aceptar"] })).job.state, "pendiente_verificacion");
+});
+
 test("lectura: usa la referencia impresa, la forma de pago y señala lo que no coincidió entre dos lecturas", async () => {
   const f = (v) => ({ ...ticket, total: v, paymentForm: "04", billingIdentifiers: [{ label: "Facturacion Electronica con RE", kind: "other", value: "0103" }] });
   assert.deepEqual([ticketFrom(f("402.00")).referencia, ticketFrom(f("402.00")).paymentForm], ["0103", "04 · Tarjeta de crédito"]);

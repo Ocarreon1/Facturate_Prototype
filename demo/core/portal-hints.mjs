@@ -3,6 +3,8 @@ const LACOMER = {
   test: /(^|\.)(lacomer|sumesa|citymarket|fresko)\.com\.mx$/, name: /\b(la comer|sumesa|city ?market|fresko|comercial city fresko)\b/i,
   url: "https://www.lacomer.com.mx/emision-cfdiwebangular/#/lacomer",
   digits: 22, digitsHelp: "En La Comer hacen falta los 22 dígitos que están debajo del código de barras del ticket.",
+  // Con este aviso el portal rechaza el ticket al consultarlo, ANTES de facturar: es seguro que no hubo factura.
+  refusal: /aviso al consultar ticket/i,
   notes: `Portal de La Comer, Sumesa, City Market y Fresko:
 - Si aparece el aviso inicial, ciérralo con «Enterado».
 - Primera pantalla: RFC del cliente, código de la imagen y «Buscar». «Buscar» no factura.

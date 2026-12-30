@@ -211,6 +211,7 @@ export function nextStep({ dialogs, fresh }, data) {
   if (!dialogs.length) return verdict(fresh) ? { done: true } : {};
   if (dialogs.length > 1) return {};
   const [d] = dialogs, t = plain(d.text), yes = [...new Set(d.buttons.filter(b => YES.test(b)))], asks = d.buttons.some(b => NO.test(b));
+  if (!asks && portalHint(data.ticket)?.refusal?.test(d.text)) return { done: true };
   // Una ventana que solo informa (sin «Cancelar») puede ser ya el resultado.
   if (!asks && verdict(d.text)) return { done: true };
   if (asks && BAD.test(t)) return { stop: "El portal mostró una advertencia y no la acepté: " + d.text.replace(/\s+/g, " ").slice(0, 250) };
@@ -375,6 +376,12 @@ export class SkyvernFlow {
     const { result, message } = readOutcome(r);
     job.submission = { result, message: this._redact(job, message), reference: null };
     if (result === "no_se_pulso") { await this._close(job); return this._set(job, "no_solicitada", "La factura NO se solicitó: " + message); }
+    // Aviso conocido de rechazo previo, sin haber pulsado ninguna confirmación: no hubo factura y se dice así.
+    if (!r.confirms?.length && portalHint(job.ticket)?.refusal?.test(r.after || "")) {
+      job.submission.result = "rechazado_antes_de_facturar"; await this._close(job);
+      const old = /mes(es)? pasad/.test(plain(message)) ? " La compra es de un mes anterior y el comercio ya no la factura en su portal." : "";
+      return this._set(job, "rechazada", `El comercio no aceptó el ticket y no se emitió factura: ${job.submission.message}.${old}`);
+    }
     // Si no quedó claro, el navegador sigue abierto para que la persona vea la pantalla del portal.
     if (result !== "sin_confirmacion") await this._close(job);
     const before = /anteriormente|ya (fue|ha sido|esta|habia sido) factur/.test(plain(message));
