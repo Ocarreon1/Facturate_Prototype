@@ -1,3 +1,30 @@
+# Factúrate · App 3 (Skyvern)
+
+Copia del prototipo para comparar **Skyvern** con la versión original de Browserless (rama `master`).
+
+1. Anthropic lee la foto del ticket.
+2. La persona revisa y corrige los datos.
+3. Skyvern llena el portal y se detiene antes del botón final.
+4. Factúrate lee el navegador por su cuenta y compara los datos. Si algo no coincide, no permite enviar.
+5. La persona autoriza y Skyvern envía **una sola vez**.
+6. Solo la persona puede confirmar que la factura llegó. Un resultado incierto no se reintenta.
+
+| Archivo | Qué hace |
+| --- | --- |
+| `demo/core/skyvern-client.mjs` | Conexión con la API de Skyvern y lectura del navegador. |
+| `demo/core/skyvern-flow.mjs` | Estados, instrucciones, verificación y candado de envío. |
+| `demo/server.mjs`, `demo/live.html` | Servidor y pantalla. |
+| `demo/test/skyvern.test.mjs` | Pruebas con datos sintéticos y Skyvern simulado. |
+
+Pruebas: `npm test`. Despliegue y claves: `DEPLOY.md`.
+
+**Estado:** probado solo con simulaciones; falta el primer intento con Skyvern real.
+
+El motor de recetas descrito abajo sigue en el repositorio como referencia, pero esta app ya no lo usa
+(tampoco `demo/ui.html` ni `demo/review.html`).
+
+---
+
 # Factúrate · motor v2 (prototipo)
 
 Motor de **recetas** que aprende cualquier portal mexicano de facturación **sin código por sitio**.

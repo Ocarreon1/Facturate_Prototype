@@ -1,172 +1,75 @@
-// Factúrate · servidor de demostración (Node http, sin dependencias).
-// Sirve la UI y expone la API del orquestador. Ejecuta el MOTOR REAL.
-// Ejecutar: node demo/server.mjs  → http://127.0.0.1:4321
+// Factúrate · App 3 (Skyvern) · servidor Node http.
+// Las claves viven SOLO en variables de entorno del servidor. Browserless no participa.
+// Ejecutar: npm start  → http://127.0.0.1:4321/live
 import http from "node:http";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { Orchestrator } from "./core/orchestrator.mjs";
+import { SkyvernFlow } from "./core/skyvern-flow.mjs";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT || 4321);
-const env = {
-  PROMOTION_THRESHOLD: process.env.PROMOTION_THRESHOLD || "prueba",
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-  BROWSERLESS_TOKEN: process.env.BROWSERLESS_TOKEN,
-  ANTHROPIC_READ_MODEL: process.env.ANTHROPIC_READ_MODEL || "claude-haiku-5-5",
-  ANTHROPIC_EXPLORE_MODEL: process.env.ANTHROPIC_EXPLORE_MODEL || "claude-sonnet-5-5",
-  // Vida máxima de la sesión de Browserless (ms). El plan base tope es 120000 (2 min); el
-  // BrowserlessSession lo topa igualmente. Sube con BROWSERLESS_SESSION_TIMEOUT_MS si tu plan es mayor.
-  BROWSERLESS_SESSION_TIMEOUT_MS: process.env.BROWSERLESS_SESSION_TIMEOUT_MS,
-  DISCOVERY_MAX_LLM_CALLS: process.env.DISCOVERY_MAX_LLM_CALLS,
-  DISCOVERY_MAX_NAV: process.env.DISCOVERY_MAX_NAV,
-  RECIPES_FILE: process.env.RECIPES_FILE || join(__dirname, "..", ".recipes.json"),
-};
-const orch = new Orchestrator({ env, logFile: join(__dirname, "..", "runs", "jobs.jsonl") });
+const here = dirname(fileURLToPath(import.meta.url));
+const sha = (s) => createHash("sha256").update(String(s)).digest();
 
-const PROFILE = { rfc: "XAXX010101000", legalName: "PERSONA DE PRUEBA", postalCode: "01000", taxRegime: "626", email: "persona@example.invalid" };
+export function createApp({ env = process.env, flow } = {}) {
+  flow ||= new SkyvernFlow({ env, ledgerFile: join(here, "..", "runs", "envios.jsonl") });
 
-// Tickets de demostración (SINTÉTICOS). No hay datos fiscales reales.
-const SCENARIOS = {
-  conocido: {
-    label: "Portal de prueba (receta en borrador)",
-    note: "Portal sintético ya aprendido. La receta existe pero no está promovida: ruta B hasta evidenciar.",
-    fields: { merchant: "Tienda de Prueba", merchantRfc: "AAA010101AAA", purchaseDate: "2026-12-01", total: "402.00", ticketNumber: "7488590946674074087479", portalUrl: "https://facturacion.example.invalid/consulta", cfdiUse: "Gastos en general" },
-    captchaSolvable: false,
-  },
-  desconocido: {
-    label: "Tienda X (comercio desconocido)",
-    note: "No hay receta. El sistema la aprende con el explorador y la promueve.",
-    fields: { merchant: "Tienda X", purchaseDate: "2026-12-02", total: "99.90", ticketNumber: "123456", portalUrl: "https://facturacion.tiendax.example.invalid/", cfdiUse: "Gastos en general" },
-    captchaSolvable: false,
-  },
-};
-
-const json = (res, data, status = 200) => { res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }); res.end(JSON.stringify(data)); };
-const readBody = (req, limit = 200_000) => new Promise((resolve, reject) => { let b = ""; let n = 0; req.on("data", (c) => { n += c.length; if (n > limit) { reject(new Error("body too large")); req.destroy(); return; } b += c; }); req.on("end", () => { try { resolve(b ? JSON.parse(b) : {}); } catch { resolve({}); } }); });
-/** Sanitiza las claves que trae el navegador (BYOK). Solo strings no vacías; nunca se loguean. */
-const pickKeys = (keys) => {
-  const out = {};
-  if (keys && typeof keys === "object") {
-    if (typeof keys.anthropic === "string" && keys.anthropic.trim()) out.anthropic = keys.anthropic.trim();
-    if (typeof keys.browserless === "string" && keys.browserless.trim()) out.browserless = keys.browserless.trim();
+  /** Con APP_PASSWORD se pide contraseña. Sin ella, solo responde a este mismo equipo. */
+  function denied(req) {
+    if (!env.APP_PASSWORD) {
+      const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) && !req.headers["x-forwarded-for"] && !env.RENDER;
+      return local ? null : { status: 503, message: "Falta configurar APP_PASSWORD en el servidor." };
+    }
+    const m = /^Basic (.+)$/i.exec(req.headers.authorization || "");
+    const pass = m ? Buffer.from(m[1], "base64").toString("utf8").split(":").slice(1).join(":") : "";
+    return m && timingSafeEqual(sha(pass), sha(env.APP_PASSWORD)) ? null : { status: 401, message: "Contraseña requerida." };
   }
-  return out;
-};
+  const json = (res, data, status = 200) => { res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }); res.end(JSON.stringify(data)); };
+  const body = async (req, limit) => {
+    const parts = []; let n = 0;
+    for await (const c of req) { n += c.length; if (n > limit) throw new Error("El archivo es demasiado grande (máximo 8 MB)."); parts.push(c); }
+    try { return JSON.parse(Buffer.concat(parts).toString("utf8") || "{}"); } catch { throw new Error("Solicitud no válida."); }
+  };
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
-  const p = url.pathname;
-  try {
-    // ── API ──────────────────────────────────────────────────────────────
-    if (p === "/api/state" && req.method === "GET") {
-      return json(res, { scenarios: SCENARIOS, profile: PROFILE, mode: orch.threshold(), threshold: orch.env.PROMOTION_THRESHOLD, store: orch.publicStore(),
-        realMode: { ready: Boolean(env.ANTHROPIC_API_KEY && env.BROWSERLESS_TOKEN), hasAnthropic: Boolean(env.ANTHROPIC_API_KEY), hasBrowserless: Boolean(env.BROWSERLESS_TOKEN), readModel: env.ANTHROPIC_READ_MODEL, exploreModel: env.ANTHROPIC_EXPLORE_MODEL, byok: true } });
-    }
-    if (p === "/api/start-real" && req.method === "POST") {
-      // Recibe { imageBase64, mime, profile?, keys? }. Perfil y claves del navegador (BYOK) pisan las del servidor.
-      const body = await readBody(req, 12 * 1024 * 1024);
-      if (!body.imageBase64) return json(res, { error: "falta imageBase64" }, 400);
-      let profile = body.profile;
-      if (!profile) { try { profile = JSON.parse(await readFile(join(__dirname, "..", "scripts", "profile.example.json"), "utf8")); } catch { profile = PROFILE; } }
-      let bytes; try { bytes = new Uint8Array(Buffer.from(body.imageBase64, "base64")); } catch { return json(res, { error: "imagen inválida" }, 400); }
-      const job = await orch.startReal({ bytes, mime: body.mime || "image/jpeg", profile, keys: pickKeys(body.keys) });
-      return json(res, { job, store: orch.publicStore() });
-    }
-    if (p === "/api/start" && req.method === "POST") {
-      const { scenario } = await readBody(req);
-      const sc = SCENARIOS[scenario] || SCENARIOS.conocido;
-      const job = await orch.start({ fields: sc.fields, profile: PROFILE, captchaSolvable: sc.captchaSolvable, scenario });
-      return json(res, { job, store: orch.publicStore() });
-    }
-    if (p === "/api/rehearse-real" && req.method === "POST") {
-      const { jobId } = await readBody(req);
-      try { return json(res, { job: await orch.rehearseReal(jobId), store: orch.publicStore() }); }
-      catch (e) { return json(res, { error: e.message }, 409); }
-    }
-    if (p === "/api/submit-real" && req.method === "POST") {
-      const { jobId } = await readBody(req);
-      try { return json(res, { job: await orch.submitReal(jobId), store: orch.publicStore() }); }
-      catch (e) { return json(res, { error: e.message }, 409); }
-    }
-    if (p === "/api/verify" && req.method === "POST") {
-      // La persona confirma si la factura llegó a su correo (Sí/No). "No" → feedback a Sonnet.
-      const { jobId, arrived } = await readBody(req);
-      try { return json(res, { job: await orch.verifySubmission(jobId, { arrived: Boolean(arrived), by: "persona (demo)" }), store: orch.publicStore() }); }
-      catch (e) { return json(res, { error: e.message }, 409); }
-    }
-    if (p === "/api/gate" && req.method === "POST") {
-      const { jobId } = await readBody(req);
-      return json(res, { job: await orch.resolveGate(jobId, { by: "persona (demo)" }), store: orch.publicStore() });
-    }
-    if (p === "/api/captcha-done" && req.method === "POST") {
-      // La persona dice "Ya lo resolví": reanuda la MISMA sesión en el paso siguiente al CAPTCHA.
-      const { jobId } = await readBody(req);
-      try { return json(res, { job: await orch.resumeCaptcha(jobId, { by: "persona (demo)" }), store: orch.publicStore() }); }
-      catch (e) { return json(res, { error: e.message }, 409); }
-    }
-    if (p === "/api/human-done" && req.method === "POST") {
-      // La persona dice "Ya lo hice" (puerta humana: login / bot_check / manual_field): reanuda la MISMA sesión.
-      const { jobId } = await readBody(req);
-      try { return json(res, { job: await orch.resumeHuman(jobId, { by: "persona (demo)" }), store: orch.publicStore() }); }
-      catch (e) { return json(res, { error: e.message }, 409); }
-    }
-    if (p === "/api/approve" && req.method === "POST") {
-      const { jobId } = await readBody(req);
-      return json(res, { job: await orch.approve(jobId, { by: "revisor (demo)" }), store: orch.publicStore() });
-    }
-    if (p === "/api/submit" && req.method === "POST") {
-      const { jobId } = await readBody(req);
-      try { return json(res, { job: await orch.submit(jobId), store: orch.publicStore() }); }
-      catch (e) { return json(res, { error: e.message }, 409); }
-    }
-    if (p === "/api/recipe" && req.method === "GET") {
-      const rec = orch.store.get(url.searchParams.get("id"));
-      return rec ? json(res, { recipe: rec }) : json(res, { error: "no encontrada" }, 404);
-    }
-    if (p === "/api/review" && req.method === "GET") {
-      return json(res, { review: orch.reviewList() });
-    }
-    if (p === "/api/retry" && req.method === "POST") {
-      const { jobId } = await readBody(req);
-      try { return json(res, { job: await orch.retryFromWall(jobId), store: orch.publicStore() }); }
-      catch (e) { return json(res, { error: e.message }, 409); }
-    }
-    if (p === "/api/jobs" && req.method === "GET") {
-      const jobs = [...orch.jobs.values()].map(j => ({ id: j.id, state: j.state, recipeId: j.recipeId || null, updatedAt: j.updatedAt || j.createdAt || null })).reverse();
-      return json(res, { jobs });
-    }
-    if (p === "/api/job" && req.method === "GET") {
-      const id = url.searchParams.get("id");
-      try { await orch.autoResumeIfCleared(id); } catch {}
-      const job = orch.jobs.get(id);
-      return job ? json(res, { job: orch.publicJob(job) }) : json(res, { error: "no encontrado" }, 404);
-    }
+  const actions = {
+    "/api/start": (b) => {
+      if (!["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(b.mime)) throw new Error("Usa una foto JPG, PNG o WebP, o un PDF.");
+      const bytes = new Uint8Array(Buffer.from(String(b.imageBase64 || ""), "base64"));
+      if (!bytes.length) throw new Error("Falta la foto del ticket.");
+      return flow.start({ bytes, mime: b.mime, profile: b.profile });
+    },
+    "/api/confirm": (b) => flow.confirm(b.jobId, { ticket: b.ticket, allowDuplicate: b.allowDuplicate === true }),
+    "/api/resume": (b) => flow.resume(b.jobId, { note: b.note }),
+    "/api/submit": (b) => flow.submit(b.jobId),
+    "/api/verify": (b) => { if (typeof b.arrived !== "boolean") throw new Error("Indica si la factura llegó."); return flow.verify(b.jobId, { arrived: b.arrived }); },
+    "/api/cancel": (b) => flow.cancel(b.jobId),
+  };
 
-    // ── UI ───────────────────────────────────────────────────────────────
-    if (p === "/review" || p === "/review.html") {
-      const html = await readFile(join(__dirname, "review.html"), "utf8");
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(html);
-    }
-    if (p === "/live" || p === "/live.html") {
-      const html = await readFile(join(__dirname, "live.html"), "utf8");
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(html);
-    }
-    if (p === "/" || p === "/index.html") {
-      const html = await readFile(join(__dirname, "ui.html"), "utf8");
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(html);
-    }
-    res.writeHead(404, { "content-type": "text/plain" }); res.end("404");
-  } catch (e) {
-    json(res, { error: e?.message || "error" }, 500);
-  }
-});
+  return http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://localhost"), p = url.pathname;
+    res.setHeader("x-content-type-options", "nosniff"); res.setHeader("referrer-policy", "no-referrer"); res.setHeader("x-frame-options", "DENY");
+    if (p === "/healthz") { res.writeHead(200); return res.end("ok"); }
+    const no = denied(req);
+    if (no) { res.writeHead(no.status, { "content-type": "text/plain; charset=utf-8", ...(no.status === 401 ? { "www-authenticate": 'Basic realm="Facturate", charset="UTF-8"' } : {}) }); return res.end(no.message); }
+    try {
+      if (req.method === "POST" && Object.hasOwn(actions, p)) {
+        // Evita que otra página web dispare acciones con la contraseña guardada en el navegador.
+        if (!/^application\/json\b/i.test(req.headers["content-type"] || "") || !["same-origin", "none", undefined].includes(req.headers["sec-fetch-site"])) return json(res, { error: "Solicitud no permitida." }, 403);
+        return json(res, { job: await actions[p](await body(req, p === "/api/start" ? 12e6 : 50_000)) });
+      }
+      if (req.method === "GET" && p === "/api/state") return json(res, { ready: flow.ready, hasAnthropic: Boolean(env.ANTHROPIC_API_KEY), hasSkyvern: Boolean(env.SKYVERN_API_KEY) });
+      if (req.method === "GET" && p === "/api/job") return json(res, { job: flow.get(url.searchParams.get("id")) });
+      if (req.method === "GET" && p === "/") { res.writeHead(302, { location: "/live" }); return res.end(); }
+      if (req.method === "GET" && p === "/live") { const html = await readFile(join(here, "live.html")); res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end(html); }
+      res.writeHead(404, { "content-type": "text/plain" }); res.end("404");
+    } catch (e) { json(res, { error: e?.message || "Error", duplicate: Boolean(e?.duplicate) }, 409); }
+  });
+}
 
-server.on("error", (e) => {
-  if (e.code === "EADDRINUSE") {
-    console.error(`FALLO: ya hay un servidor Factúrate demo escuchando en :${PORT} — mátalo antes de reiniciar (proceso obsoleto).`);
-    process.exit(1);
-  }
-  throw e;
-});
-server.listen(PORT, () => { console.log(`Factúrate demo en http://127.0.0.1:${PORT}  (modo ${orch.threshold()})`); });
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT || 4321);
+  const server = createApp();
+  server.on("error", (e) => { console.error(e.code === "EADDRINUSE" ? `El puerto ${port} ya está en uso.` : e.message); process.exit(1); });
+  // Sin contraseña ni Render, solo se escucha en este equipo.
+  server.listen(port, process.env.APP_PASSWORD || process.env.RENDER ? "0.0.0.0" : "127.0.0.1", () => console.log(`Factúrate App 3 (Skyvern) en http://127.0.0.1:${port}/live`));
+}

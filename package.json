@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Facturate v2 - motor de recetas que aprende portales de facturacion (prototipo).",
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=22" },
   "scripts": {
     "start": "node demo/server.mjs",
     "test": "node --test demo/test/*.test.mjs"
