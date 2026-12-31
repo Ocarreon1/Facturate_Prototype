@@ -21,6 +21,10 @@ La versión con Browserless sigue en `master` y en su propio servicio de Render:
 | `SKYVERN_PROXY_LOCATION` | País de salida; `none` = sin proxy. | `RESIDENTIAL_MX` |
 | `SKYVERN_MAX_STEPS` | Pasos sugeridos para llenar. En `skyvern-3.0` no es un tope exacto. | `40` |
 | `SKYVERN_FILL_MINUTES` | Minutos máximos de llenado antes de cancelar. | `15` |
+| `DATABASE_URL` | Base Postgres donde se guarda lo aprendido, el historial y los tickets ya solicitados. Contiene una contraseña: trátala como una clave. | *(vacía: memoria temporal)* |
+| `EXPLORER` | `off` apaga el agente que recorre portales nuevos. | `on` |
+| `EXPLORER_MODEL` | Modelo del explorador. | `claude-opus-5-6` |
+| `EXPLORER_MAX_USD` | Gasto máximo del explorador por ticket. | `1.5` |
 
 ## En tu computadora
 
@@ -36,8 +40,8 @@ Abre `http://127.0.0.1:4321/live`. Sin `APP_PASSWORD` solo responde a esta misma
 ## Límites que conviene conocer
 
 - Si Render reinicia el servicio se pierde el trabajo en curso. Antes de repetir un ticket, revisa la grabación en Skyvern y tu correo.
-- La lista de tickets ya enviados se guarda en `runs/envios.jsonl` (solo huellas, sin datos). Sin un disco persistente en Render, también se borra al reiniciar.
-- Los datos fiscales y del ticket se envían a Skyvern, y la foto del ticket a Anthropic.
+- La lista de tickets ya enviados se guarda en `runs/envios.jsonl` (solo huellas, sin datos). En Render se borra al reiniciar; con `DATABASE_URL` queda además en la base y no se pierde.
+- Los datos fiscales y del ticket se envían a Skyvern, y la foto del ticket a Anthropic. En un portal nuevo, el explorador también envía a Anthropic los datos del ticket, régimen, uso de CFDI y capturas de la página; en las capturas pueden verse el RFC, el nombre y el correo. Claude Opus 5.6 exige que Anthropic conserve los datos 30 días.
 - La regla de detenerse antes de facturar es una **instrucción** para Skyvern, no un candado técnico. Usa solo tickets que aceptarías facturar.
 
 El lector independiente (`trials/` + `netlify/`) no cambió.

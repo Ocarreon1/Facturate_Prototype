@@ -84,7 +84,7 @@
         <label><span>Régimen fiscal</span><select data-p="taxRegime" required><option value="">Elige uno</option><option>601 · General de Ley Personas Morales</option><option>603 · Personas Morales con Fines no Lucrativos</option><option>605 · Sueldos y Salarios e Ingresos Asimilados a Salarios</option><option>606 · Arrendamiento</option><option>607 · Régimen de Enajenación o Adquisición de Bienes</option><option>608 · Demás ingresos</option><option>610 · Residentes en el Extranjero sin Establecimiento Permanente en México</option><option>611 · Ingresos por Dividendos (socios y accionistas)</option><option>612 · Personas Físicas con Actividades Empresariales y Profesionales</option><option>614 · Ingresos por intereses</option><option>615 · Régimen de los ingresos por obtención de premios</option><option>616 · Sin obligaciones fiscales</option><option>620 · Sociedades Cooperativas de Producción que optan por diferir sus ingresos</option><option>621 · Incorporación Fiscal</option><option>622 · Actividades Agrícolas, Ganaderas, Silvícolas y Pesqueras</option><option>623 · Opcional para Grupos de Sociedades</option><option>624 · Coordinados</option><option>625 · Régimen de las Actividades Empresariales con ingresos a través de Plataformas Tecnológicas</option><option>626 · Régimen Simplificado de Confianza</option></select></label>
         <label><span>Uso de CFDI</span><select data-p="cfdiUse" required><option value="">Elige uno</option><option>G01 · Adquisición de mercancías</option><option>G02 · Devoluciones, descuentos o bonificaciones</option><option>G03 · Gastos en general</option><option>I01 · Construcciones</option><option>I02 · Mobiliario y equipo de oficina por inversiones</option><option>I03 · Equipo de transporte</option><option>I04 · Equipo de computo y accesorios</option><option>I08 · Otra maquinaria y equipo</option><option>D01 · Honorarios médicos, dentales y gastos hospitalarios</option><option>S01 · Sin efectos fiscales</option></select></label>
         <label><span>Correo donde llegará la factura</span><input data-p="email" type="email" required></label>
-        <p class="muted" style="font-size:12px">Se guardan en este navegador. Al continuar se envían a Skyvern para llenar el portal.</p>
+        <p class="muted" style="font-size:12px">Se guardan en este navegador. Al continuar se envían a Skyvern para llenar el portal. En un comercio nuevo, Anthropic también ve la página ya llena.</p>
       </details>
       <label class="drop" id="drop"><b id="fileName">Elige la foto o el PDF del ticket</b><br>JPG, PNG, WebP o PDF, hasta 8 MB
         <input id="file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" style="margin-top:10px"></label>
@@ -113,12 +113,17 @@
     <section class="card hidden" id="checkCard"><h2>Verificación antes de enviar</h2><table><tbody id="checks"></tbody></table><p id="checkNote" class="muted" style="font-size:13px"></p></section>
     <section class="card hidden" id="shotCard"><h2>Última captura de Skyvern</h2><img id="shot" alt="Captura más reciente del portal"></section>
     <section class="card hidden" id="logCard"><h2>Avance</h2><div id="events" class="ev"></div><div id="runs" class="row" style="margin-top:10px"></div></section>
+    <details class="card" id="memCard"><summary style="cursor:pointer;font-weight:600">Lo que la app ha aprendido <span class="tag" id="memTag"></span></summary>
+      <p id="memNote" class="banner hidden"></p>
+      <h2 style="margin-top:16px">Comercios</h2><div id="memPortals"></div>
+      <h2 style="margin-top:16px">Últimos intentos</h2><table><tbody id="memAttempts"></tbody></table>
+    </details>
   </div>
 </div></main>
 <script>
 const $=id=>document.getElementById(id), KEY="facturate.app3.perfil", PAGO=["01 · Efectivo", "03 · Transferencia electrónica de fondos", "04 · Tarjeta de crédito", "28 · Tarjeta de débito"];
 const LABELS={portalUrl:"Portal de facturación",merchant:"Comercio",merchantRfc:"RFC del comercio",branchName:"Sucursal",storeCode:"Número de tienda",purchaseDate:"Fecha de compra",purchaseTime:"Hora",total:"Total",ticketNumber:"Número de ticket",folio:"Folio",referencia:"Referencia de facturación",otherIds:"Otros identificadores",paymentForm:"Forma de pago"};
-const STATES={leyendo:["Leyendo el ticket","Tarda unos segundos."],revisar_datos:["Revisa los datos","Nada se ha enviado a Skyvern todavía."],abriendo:["Abriendo el navegador","Skyvern está preparando la sesión."],llenando:["Skyvern está llenando el portal","No tienes que hacer nada. Te avisaremos."],verificando:["Verificando los datos","Se comparan con lo que muestra el portal."],necesita_persona:["Skyvern necesita ayuda",""],enviando:["Solicitando la factura","Se completan las confirmaciones del portal."],no_solicitada:["No se solicitó la factura",""],pendiente_verificacion:["Revisa tu correo: ¿llegó la factura?",""],factura_recibida:["Factura recibida","Confirmada por ti."],sin_factura:["La factura no ha llegado","Puede tardar unos minutos. Revisa también el correo no deseado antes de hacer otro intento."],rechazada:["El portal rechazó el ticket",""],cancelada:["Trabajo detenido",""],error:["No se pudo continuar",""]};
+const STATES={leyendo:["Leyendo el ticket","Tarda unos segundos."],revisar_datos:["Revisa los datos","Nada se ha enviado a Skyvern todavía."],abriendo:["Abriendo el navegador","Skyvern está preparando la sesión."],llenando:["Llenando el portal","No tienes que hacer nada. Te avisaremos."],verificando:["Verificando los datos","Se comparan con lo que muestra el portal."],necesita_persona:["Skyvern necesita ayuda",""],enviando:["Solicitando la factura","Se completan las confirmaciones del portal."],no_solicitada:["No se solicitó la factura",""],pendiente_verificacion:["Revisa tu correo: ¿llegó la factura?",""],factura_recibida:["Factura recibida","Confirmada por ti."],sin_factura:["La factura no ha llegado","Puede tardar unos minutos. Revisa también el correo no deseado antes de hacer otro intento."],rechazada:["El portal rechazó el ticket",""],cancelada:["Trabajo detenido",""],error:["No se pudo continuar",""]};
 const CHECK={comprobado:"Comprobado en el navegador",segun_skyvern:"Solo según Skyvern",no_visible:"No visible en esta pantalla",distinto:"Es distinto"};
 let job=null, timer=null, reviewed=null, busy=false;
 const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n;};
@@ -162,7 +167,7 @@ function render(){
     $("doubts").textContent="Leí el ticket dos veces y no coincidió: "+doubts.join(", ")+". Compáralo con tu ticket.";
   }
   document.title=(["pendiente_verificacion","necesita_persona","no_solicitada"].includes(job.state)?"● "+title+" · ":"")+"Factúrate";
-  if(shownState!==job.state){ shownState=job.state; if(innerWidth<=900)$("state").scrollIntoView({block:"center"}); }
+  if(shownState!==job.state){ shownState=job.state; memory(); if(innerWidth<=900)$("state").scrollIntoView({block:"center"}); }
   const key=[job.id,job.state,job.liveUrl,job.files,busy].join("|");
   if(key!==drawn){
     drawn=key; const a=(job.files||[]).map(k=>el("a",{className:"btn primary",href:"/api/file?id="+encodeURIComponent(job.id)+"&kind="+k,download:"",textContent:"Guardar "+k.toUpperCase()}));
@@ -197,6 +202,19 @@ $("reviewForm").onsubmit=async e=>{
   const r=await act("confirm",{ticket});
   if(r?.duplicate){ if(confirm(r.error+"\n\n¿Ya lo comprobaste y quieres continuar?"))await act("confirm",{ticket,allowDuplicate:true}); }
 };
+const PORTAL={pista:"Solo notas",en_prueba:"En prueba",confiable:"Camino comprobado",revisar:"Se volverá a explorar"};
+async function memory(){
+  try{
+    const r=await fetch("/api/memory"), m=await r.json(); if(!r.ok)throw new Error(m.error);
+    const known=m.portals.filter(p=>p.steps.length).length; $("memTag").textContent=known+(known===1?" camino aprendido":" caminos aprendidos");
+    show("memNote",!m.permanent); $("memNote").textContent="Memoria temporal: se borra cuando el servidor se reinicia. Falta configurar DATABASE_URL.";
+    $("memPortals").replaceChildren(...m.portals.map(p=>el("details",{className:"recipe"},el("summary",{style:"cursor:pointer"},el("b",{textContent:p.name||p.id}),` · ${PORTAL[p.status]||p.status} · ${p.ok} bien, ${p.fail} con falla`),
+      el("div",{className:"muted",textContent:p.id+(p.connection==="NONE"?" · abre sin proxy":"")+(p.captcha?" · tiene CAPTCHA":"")}), el("p",{textContent:p.notes||""}), el("ol",{},...p.steps.map(s=>el("li",{textContent:s}))),
+      p.finalButton?el("div",{textContent:"Botón final: «"+p.finalButton+"»"}):"", ...p.lessons.map(l=>el("div",{className:"t-distinto",textContent:"Falla: "+l.text})))));
+    $("memAttempts").replaceChildren(...m.attempts.map(a=>el("tr",{},el("td",{textContent:new Date(a.at).toLocaleString("es-MX",{dateStyle:"short",timeStyle:"short"})}),el("td",{textContent:a.merchant||a.host}),el("td",{textContent:(STATES[a.state]||[a.state])[0]+(a.by==="explorador"?" · explorador":"")+(a.explorerUsd?" · $"+a.explorerUsd+" USD":"")}),el("td",{className:"muted",textContent:a.message}))));
+  }catch(e){ show("memNote",true); $("memNote").textContent="No pude leer la memoria. "+(e.message||""); }
+}
+memory();
 fetch("/api/state").then(r=>r.json()).then(s=>{$("ready").textContent=s.ready?"Claves configuradas":"Falta en el servidor: "+[!s.hasAnthropic&&"ANTHROPIC_API_KEY",!s.hasSkyvern&&"SKYVERN_API_KEY"].filter(Boolean).join(" y ");}).catch(()=>{$("ready").textContent="Sin conexión con el servidor";});
 // Al recargar se recupera el ticket en curso; si el servidor lo perdió, se avisa.
 try{

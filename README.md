@@ -18,6 +18,21 @@ Copia del prototipo para comparar **Skyvern** con la versión original de Browse
 | `demo/server.mjs`, `demo/live.html` | Servidor y pantalla. |
 | `demo/test/skyvern.test.mjs` | Pruebas con datos sintéticos y Skyvern simulado. |
 
+**Cómo aprende (31 dic 2026):**
+
+1. Portal nuevo: el agente explorador (Claude Opus 5.6) lo recorre con el ticket real en la sesión de Skyvern, lo llena y se detiene antes del botón final. La IA elige qué dato va en cada campo; el código escribe el valor, lo relee y bloquea los botones que facturan. Los CAPTCHA se los pasa a Skyvern y, si no puede, a la persona.
+2. El camino se guarda sin datos del cliente ni del ticket. Queda «en prueba» y pasa a «comprobado» cuando el portal confirma una factura.
+3. Siguientes tickets: Skyvern recibe ese camino, la liga correcta y las fallas recientes.
+4. Si Skyvern se atora, el explorador lo rescata una vez en la misma página y el siguiente ticket se vuelve a explorar. También si el camino falla dos veces seguidas.
+
+Todavía no se ha probado con un portal real.
+
+| Archivo | Qué hace |
+| --- | --- |
+| `demo/core/memory.mjs`, `portal-seeds.mjs` | Memoria (Postgres o archivo) y notas iniciales. |
+| `demo/core/explorer.mjs`, `page-driver.mjs`, `cdp.mjs` | Agente explorador y controles del navegador. |
+| `demo/test/memory.test.mjs` | Pruebas de memoria y explorador. |
+
 Pruebas: `npm test`. Despliegue y claves: `DEPLOY.md`.
 
 **Estado (30 dic 2026):** primera factura real emitida (OfficeMax), con las dos últimas confirmaciones pulsadas a mano. Segunda factura real (C&A), de principio a fin sin ayuda en el portal; se corrigieron a mano la dirección del portal y el número de ticket antes de confirmar.

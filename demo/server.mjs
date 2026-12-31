@@ -7,12 +7,13 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { SkyvernFlow } from "./core/skyvern-flow.mjs";
+import { openMemory } from "./core/memory.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sha = (s) => createHash("sha256").update(String(s)).digest();
 
-export function createApp({ env = process.env, flow } = {}) {
-  flow ||= new SkyvernFlow({ env, ledgerFile: join(here, "..", "runs", "envios.jsonl") });
+export function createApp({ env = process.env, flow, memory } = {}) {
+  flow ||= new SkyvernFlow({ env, memory, ledgerFile: join(here, "..", "runs", "envios.jsonl") });
 
   /** Con APP_PASSWORD se pide contraseña. Sin ella, solo responde a este mismo equipo. */
   function denied(req) {
@@ -59,6 +60,7 @@ export function createApp({ env = process.env, flow } = {}) {
       }
       if (req.method === "GET" && p === "/api/state") return json(res, { ready: flow.ready, hasAnthropic: Boolean(env.ANTHROPIC_API_KEY), hasSkyvern: Boolean(env.SKYVERN_API_KEY) });
       if (req.method === "GET" && p === "/api/job") return json(res, { job: flow.get(url.searchParams.get("id")) });
+      if (req.method === "GET" && p === "/api/memory") { await flow.memory.load().catch(() => { throw new Error("No pude abrir la memoria (base de datos)."); }); return json(res, flow.memory.view()); }
       if (req.method === "GET" && p === "/api/file") {
         const f = flow.file(url.searchParams.get("id"), url.searchParams.get("kind"));
         res.writeHead(200, { "content-type": f.type, "content-disposition": `attachment; filename="${f.name}"`, "cache-control": "no-store" }); return res.end(f.bytes);
@@ -72,7 +74,9 @@ export function createApp({ env = process.env, flow } = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 4321);
-  const server = createApp();
+  const memory = await openMemory({ env: process.env, file: join(here, "..", "runs", "memoria.jsonl") });
+  memory.load().catch(e => console.error("Memoria: no se pudo abrir la base de datos:", e?.code || e?.name || "Error"));
+  const server = createApp({ memory });
   server.on("error", (e) => { console.error(e.code === "EADDRINUSE" ? `El puerto ${port} ya está en uso.` : e.message); process.exit(1); });
   // Sin contraseña ni Render, solo se escucha en este equipo.
   server.listen(port, process.env.APP_PASSWORD || process.env.RENDER ? "0.0.0.0" : "127.0.0.1", () => console.log(`Factúrate App 3 (Skyvern) en http://127.0.0.1:${port}/live`));
