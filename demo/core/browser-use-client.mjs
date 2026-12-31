@@ -98,7 +98,7 @@ export class BrowserUseClient {
 
   /** Prueba de la conexión, sin datos ni tickets: abre example.com y detiene el navegador. */
   async selfCheck() {
-    let b, title = "", problem = "", stopped = false;
+    let b, read = false, problem = "", stopped = false;
     try { b = await this.openBrowser({ timeoutMinutes: 5, limitMs: 15_000 }); }
     catch (e) {
       if (!e.uncertain) throw e;
@@ -108,11 +108,12 @@ export class BrowserUseClient {
     }
     try {
       const d = this.driver(b.id), r = await d.goto("https://example.com/"); if (r.error) throw new Error("La página de prueba no abrió: " + r.error);
-      for (let i = 0; i < 5 && title !== "Example Domain"; i++) { if (i) await new Promise(r => setTimeout(r, 1000)); title = (await this.readPage(b.id)).text.trim().split("\n")[0]; }
+      // Se comprueba la dirección y que haya texto, no las palabras: example.com ya cambió su contenido una vez.
+      for (let i = 0; i < 5 && !read; i++) { if (i) await new Promise(r => setTimeout(r, 1000)); const p = await this.readPage(b.id); read = Boolean(p.text.trim()) && p.urls.some(u => { try { return new URL(u).hostname === "example.com"; } catch { return false; } }); }
     } catch (e) { problem = e.message; }
     for (let i = 0; i < 3 && !stopped; i++) try { await this.stopBrowser(b.id); stopped = true; } catch (e) { if (e.status === 403) break; }
-    if (!problem && title !== "Example Domain") problem = "La página de prueba no mostró lo esperado.";
-    return { ok: !problem && stopped, title, stopped, problem: problem || (stopped ? "" : `No pude confirmar que el navegador ${b.id} se detuvo. Deténlo en el panel de Browser Use.`) };
+    if (!problem && !read) problem = "La página de prueba no mostró lo esperado.";
+    return { ok: !problem && stopped, stopped, problem: problem || (stopped ? "" : `No pude confirmar que el navegador ${b.id} se detuvo. Deténlo en el panel de Browser Use.`) };
   }
 
   async _address(id) {

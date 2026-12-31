@@ -312,6 +312,9 @@ test("cliente: detener exige la confirmación «stopped» y la prueba de conexi�
   await assert.rejects(api(() => [200, { status: "active" }]).stopBrowser("n"), /no confirmó/);
   const c = api((m) => [200, m === "PATCH" ? { status: "stopped" } : { id: "n", status: "active", cdpUrl: "https://malo.invalid" }]), r = await c.selfCheck();
   assert.equal(r.ok, false); assert.equal(r.stopped, true); assert.deepEqual(c.seen.at(-1).body, { action: "stop" }); assert.equal(c.seen.filter(x => x.method === "POST").length, 1);
+  // Vale cualquier texto de example.com; no vale otra dirección ni una página vacía.
+  const check = async (urls, text) => { const c = api((m) => [200, { id: "n", status: m === "PATCH" ? "stopped" : "active" }]); c.driver = () => ({ goto: async () => ({}) }); let n = 0; c.readPage = async () => { if (n++) throw new Error("no se leyó"); return { fields: [], text, urls }; }; return c.selfCheck(); };
+  assert.equal((await check(["https://example.com/"], "Otro texto")).ok, true); const [x, y] = await Promise.all([check(["https://otro.invalid/"], "Example Domain"), check(["https://example.com/"], " ")]); assert.equal(x.ok, false); assert.equal(y.ok, false); assert.equal(x.stopped, true);
   const lost = api((m) => m === "POST" ? [504, {}] : [200, { items: [{ id: "n9", status: "active", startedAt: "hoy" }] }]); await assert.rejects(lost.selfCheck(), /n9 \(hoy\)/); assert.deepEqual(lost.seen.map(x => x.method), ["POST", "GET"]);
 });
 
