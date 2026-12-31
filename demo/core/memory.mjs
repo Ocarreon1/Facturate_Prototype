@@ -44,13 +44,16 @@ export class Memory {
   load() {
     return this._loading ||= (async () => {
       for (const r of await this.backend?.all() || []) {
-        if (r.kind === "portal") this.portals.set(r.id, r.data); else if (r.kind === "envio") this.locks.add(r.id); else if (r.kind === "intento") this.attempts.set(r.id, r.data);
+        if (r.kind === "portal") this.portals.set(r.id, r.data); else if (r.kind === "envio") { if (!r.data?.released) this.locks.add(r.id); } else if (r.kind === "intento") this.attempts.set(r.id, r.data);
       }
       for (const s of this.seeds) if (!this.portals.has(s.id)) this.portals.set(s.id, blank(s));
     })().catch(e => { this._loading = null; throw e; });
   }
   /** Se guarda ANTES de solicitar. Si no se puede guardar, lanza el error y no se solicita nada. */
   async lock(key) { this.locks.add(key); await this.backend?.put("envio", key, { at: now() }); }
+
+  /** Solo cuando es seguro que no se pulsó el botón final. Si no se puede guardar, el ticket sigue apartado. */
+  async release(key) { await this.backend?.put("envio", key, { at: now(), released: true }); this.locks.delete(key); }
 
   /** `exact`: es la misma dirección del ticket. Si no, es otro portal del mismo sitio y solo sirve como orientación. */
   find(url) {
@@ -101,7 +104,7 @@ export function routeText(hit) {
   if (!exact) out.push("Esto es de OTRO comercio que usa el mismo sistema. Sirve de orientación; los campos pueden cambiar.");
   if (p.notes) out.push(p.notes);
   if (p.steps.length) out.push(p.status === "confiable" ? `Camino que ya produjo ${p.ok} factura(s):` : "Camino recorrido antes, todavía sin confirmar:", ...p.steps.map((s, i) => `${i + 1}. ${stepText(s)}`)); if (p.steps.length && p.entryUrl) out.push("Si ya estás en el formulario, omite los pasos para llegar a él.");
-  if (p.finalButton) out.push(`Botón final, que NO debes pulsar: «${p.finalButton}».`);
+  if (p.finalButton) out.push(p.ok || !p.streak ? `Botón final, que NO debes pulsar: «${p.finalButton}».` : `En el intento anterior se tomó «${p.finalButton}» como botón final, sin confirmarlo.`);
   if (p.lessons.length) out.push("Fallas recientes que hay que evitar:", ...p.lessons.slice(-3).map(l => "- " + l.text));
   if (out.length) out.push("Es una guía: si la página es distinta, guíate por lo que ves. Las REGLAS mandan sobre esta guía.");
   return out.join("\n");

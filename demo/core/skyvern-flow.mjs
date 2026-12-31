@@ -55,11 +55,14 @@ export function ticketFrom(fields) {
   try { const u = new URL(out.portalUrl); if (u.protocol === "https:" && plain(fields.receiptText).replace(/\s/g, "").includes("http://" + u.host)) { const port = u.port; u.protocol = "http:"; u.port = port; out.portalUrl = u.href; } } catch { /* sin liga válida */ }
   if (hint) {
     out.portalUrl = hint.url;
-    const long = [out.ticketNumber, out.folio, out.referencia, ...ids.map(b => b.value), ...(String(fields.receiptText || "").match(/\d[\d ]{20,}\d/g) || [])].map(v => String(v ?? "").replace(/[\s-]/g, "")).find(v => new RegExp(`^\\d{${hint.digits}}$`).test(v));
+    const byLabel = hint.id && (ids.find(b => hint.id.test(b.label || ""))?.value || String(fields.receiptText || "").match(hint.printed)?.[1]);
+    if (byLabel) out.ticketNumber = byLabel.replace(/[\s-]/g, "");
+    const long = hint.digits && [out.ticketNumber, out.folio, out.referencia, ...ids.map(b => b.value), ...(String(fields.receiptText || "").match(/\d[\d ]{20,}\d/g) || [])].map(v => String(v ?? "").replace(/[\s-]/g, "")).find(v => new RegExp(`^\\d{${hint.digits}}$`).test(v));
     if (long) out.ticketNumber = long;
   }
   const main = [out.ticketNumber, out.folio, out.referencia].map(code);
-  out.otherIds = ids.filter(b => !main.includes(code(b.value))).map(b => `${String(b.label || b.kind).replace(/[:;]/g, " ").trim()}: ${b.value}`).join("; ");
+  const extra = hint?.extra && ids.some(b => hint.extra.test(b.label || "")) ? hint.extra : null;
+  out.otherIds = ids.filter(b => (!extra || extra.test(b.label || "")) && !main.includes(code(b.value))).map(b => `${String(b.label || b.kind).replace(/[:;]/g, " ").trim()}: ${b.value}`).join("; ");
   return clean(out, TICKET_LABELS);
 }
 
@@ -113,9 +116,10 @@ function shownInText(key, want, text) {
 
 /**
  * Compara lo esperado con (a) lo que Skyvern reporta y (b) lo que se lee directo del navegador.
+ * `proven`: datos que el código ya leyó bien en una pantalla anterior; valen si la actual no los muestra.
  * Un valor distinto, un campo recortado o un RFC que nadie vio impiden autorizar el envío.
  */
-export function verifyFill({ expected, reported = [], page = null }) {
+export function verifyFill({ expected, reported = [], page = null, proven = [] }) {
   // Algunos portales (La Comer) solo muestran el RFC en la dirección de la página.
   if (page) page = { ...page, text: [page.text, ...(page.urls || [])].join("\n") };
   const rows = [];
@@ -127,15 +131,15 @@ export function verifyFill({ expected, reported = [], page = null }) {
     const inText = Boolean(page && shownInText(key, want, page.text));
     const cut = Boolean(page && !inField && !inText && page.fields.some(f => clipped(key, want, f.value)
       && !VERIFY.some(k => k !== key && expected[k] && sameValue(k, expected[k], f.value))));
-    const status = wrong || cut ? "distinto" : inField || inText ? "comprobado" : said.length ? "segun_skyvern" : "no_visible";
+    const status = wrong || cut ? "distinto" : inField || inText ? "comprobado" : proven.includes(key) ? "pantalla_anterior" : said.length ? "segun_skyvern" : "no_visible";
     rows.push({ key, label: PROFILE_LABELS[key] || TICKET_LABELS[key], status });
   }
   const problems = rows.filter(r => r.status === "distinto" && r.key !== "email").map(r => `${r.label}: el portal muestra otro valor`);
   const merchant = alnum(expected.merchantRfc), usesMerchant = merchant && merchant !== alnum(expected.rfc)
     && (page?.fields.some(f => alnum(f.value) === merchant) || new RegExp(`rfc[^a-z0-9]{0,5}${merchant}`).test(plain(page?.text)));
   if (usesMerchant) problems.push("El portal tiene el RFC del comercio en lugar del RFC del cliente");
-  if (!rows.some(r => r.key === "rfc" && ["comprobado", "segun_skyvern"].includes(r.status))) problems.push("No se pudo ver el RFC del cliente en el portal");
-  if (!rows.some(r => ["ticketNumber", "folio", "referencia", "otherIds"].includes(r.key) && ["comprobado", "segun_skyvern"].includes(r.status))) problems.push("No se pudo ver el identificador del ticket en el portal");
+  if (!rows.some(r => r.key === "rfc" && ["comprobado", "pantalla_anterior", "segun_skyvern"].includes(r.status))) problems.push("No se pudo ver el RFC del cliente en el portal");
+  if (!rows.some(r => ["ticketNumber", "folio", "referencia", "otherIds"].includes(r.key) && ["comprobado", "pantalla_anterior", "segun_skyvern"].includes(r.status))) problems.push("No se pudo ver el identificador del ticket en el portal");
   return { rows, independent: Boolean(page), ok: problems.length === 0, problems };
 }
 
@@ -247,7 +251,7 @@ export class SkyvernFlow {
     Object.assign(this, { env, readTicket, ledgerFile, sleep, pollMs, memory, runExplorer }); this._anthropic = anthropic;
     this._client = client || null; this.jobs = new Map(); this.ledger = new Set();
     this.fillLimitMs = (Number(env.SKYVERN_FILL_MINUTES) || 15) * 60_000;
-    if (ledgerFile) try { for (const l of readFileSync(ledgerFile, "utf8").split("\n")) if (l) this.ledger.add(JSON.parse(l).key); } catch { /* aún no existe */ }
+    if (ledgerFile) try { for (const l of readFileSync(ledgerFile, "utf8").split("\n")) if (l) { const r = JSON.parse(l); r.released ? this.ledger.delete(r.key) : this.ledger.add(r.key); } } catch { /* aún no existe */ }
   }
   get client() { return this._client ||= new SkyvernClient({ apiKey: this.env.SKYVERN_API_KEY }); }
   get ready() { return Boolean(this.env.ANTHROPIC_API_KEY && (this.env.SKYVERN_API_KEY || this._client)); }
@@ -328,7 +332,7 @@ export class SkyvernFlow {
     if (!t.ticketNumber && !t.folio && !t.referencia && !t.otherIds) throw new Error("Falta el número de ticket, folio o referencia.");
     if (!amountKey(t.total)) throw new Error("Revisa el total del ticket.");
     const hint = portalHint({ portalUrl: url });
-    if (hint) { if (String(t.ticketNumber || "").replace(/\D/g, "").length !== hint.digits) throw new Error(hint.digitsHelp); t.ticketNumber = t.ticketNumber.replace(/\D/g, ""); }
+    if (hint?.digits) { if (String(t.ticketNumber || "").replace(/\D/g, "").length !== hint.digits) throw new Error(hint.digitsHelp); t.ticketNumber = t.ticketNumber.replace(/\D/g, ""); }
     t.portalUrl = hint?.url || url; const key = ticketKey(t);
     if ((this.ledger.has(key) || this.memory.locks.has(key)) && !allowDuplicate && !job.retryOf) throw Object.assign(new Error("Este ticket ya tuvo un intento de envío. Comprueba con el comercio que no exista la factura antes de repetirlo."), { duplicate: true });
     if ([...this.jobs.values()].some(j => j !== job && j.key === key && (ACTIVE.has(j.state) || j.state === "necesita_persona"))) throw new Error("Ya hay otro trabajo en curso con este mismo ticket.");
@@ -355,11 +359,11 @@ export class SkyvernFlow {
 
   // ── Explorador ──
   get explorerOn() { return Boolean((this.env.ANTHROPIC_API_KEY || this._anthropic) && this.env.EXPLORER !== "off") && typeof this.client.driver === "function"; }
-  /** Portal sin camino aprendido, o cuyo camino falló dos veces seguidas. */
+  /** Portal sin camino aprendido, cuyo camino falló dos veces seguidas o que falló sin haber facturado nunca. */
   _needsExplorer(job) {
     const known = this.memory.find(job.ticket.portalUrl);
-    if (known?.exact && known.portal.steps.length) return known.portal.status === "revisar";
-    return !portalHint(job.ticket);
+    if (known?.exact && known.portal.steps.length) return known.portal.status === "revisar" || Boolean(!known.portal.ok && known.portal.streak);
+    const hint = portalHint(job.ticket); return !hint || Boolean(hint.explore);
   }
   /** Recorre el portal en la misma sesión de Skyvern. Devuelve lo mismo que una tarea de Skyvern, o null si no terminó. */
   async _explore(job, { resume = false, note = "" } = {}) {
@@ -377,6 +381,8 @@ export class SkyvernFlow {
     } catch (e) { console.error("Explorador:", e?.status || "", e?.name || "Error"); r = { output: {}, route: { steps: [] }, usage: { turns: 0, usd: 0 }, failed: "error" }; }
     job.explorer.turns += r.usage.turns; job.explorer.usd += r.usage.usd;
     if (job.cancelled) return null;
+    // Estos valores los releyó el código en el navegador al escribirlos.
+    this._prove(job, r.output.campos || []);
     const { route } = r, before = resume && job.route || { steps: [] };
     job.route = { ...route, steps: [...before.steps, ...route.steps], entryUrl: before.entryUrl || route.entryUrl, captcha: before.captcha || route.captcha };
     if (r.failed && r.failed !== "conexion") { this._ev(job, `El explorador no terminó: ${r.failed}. Sigue Skyvern.`); return null; }
@@ -387,6 +393,18 @@ export class SkyvernFlow {
       this._ev(job, `Camino aprendido: ${job.route.steps.length} pasos.`);
     }
     return { status: "completed", output: r.output };
+  }
+  /** Anota qué datos vio bien el código. Un valor distinto en un campo con el mismo nombre retira lo anotado. */
+  _prove(job, campos) {
+    const all = { ...job.ticket, ...job.profile }; job.proven ||= [];
+    for (const c of campos) if (all[c.dato] && sameValue(c.dato, all[c.dato], c.valor) && !job.proven.includes(c.dato)) job.proven.push(c.dato);
+  }
+  /** Mientras Skyvern llena, el código mira por su cuenta: la última pantalla puede no mostrar el RFC ni el ticket. */
+  async _witness(job) {
+    const page = await this.client.readPage(job.sessionId).catch(() => null); if (!page) return;
+    const all = { ...job.ticket, ...job.profile }, keys = ["rfc", "ticketNumber", "folio", "referencia", "otherIds"].filter(k => all[k]);
+    for (const k of keys) if (page.fields.some(f => clipped(k, all[k], f.value))) job.proven = (job.proven || []).filter(x => x !== k);
+    this._prove(job, keys.flatMap(dato => page.fields.filter(f => sameValue(dato, all[dato], f.value)).map(f => ({ dato, valor: f.value }))));
   }
   async _captcha(job) {
     try {
@@ -458,7 +476,7 @@ export class SkyvernFlow {
     if (!page) this._ev(job, "No pude leer el navegador por mi cuenta; solo tengo el reporte de Skyvern.");
     if (job.cancelled) return;
     if (page) job.hosts = page.urls.map(u => new URL(u).host);
-    job.check = verifyFill({ expected: { ...job.ticket, ...job.profile }, reported: Array.isArray(out.campos) ? out.campos : [], page });
+    job.check = verifyFill({ expected: { ...job.ticket, ...job.profile }, reported: Array.isArray(out.campos) ? out.campos : [], page, proven: job.proven });
     if (!job.check.ok) { await this._lesson(job, "Al comprobar los datos: " + job.check.problems.join(". ")); job.needs = { kind: "datos_distintos", message: job.check.problems.join(". ") + "." }; return this._set(job, "necesita_persona", "No se puede enviar todavía. " + job.needs.message); }
     if (job.check.rows.some(r => r.key === "email" && r.status === "distinto")) job.emailNote = "El portal tiene guardado otro correo: la factura puede llegar ahí.";
     // Se reserva ANTES del primer clic, y este tramo no se repite nunca dentro del mismo trabajo.
@@ -474,6 +492,7 @@ export class SkyvernFlow {
     const job = this._job(id); this._expect(job, "necesita_persona");
     if (profile) job.profile = this._profile(profile); // la persona pudo corregir sus datos fiscales
     const why = job.needs?.kind === "datos_distintos" ? job.needs.message : ""; job.needs = null;
+    job.proven = []; // la persona pudo cambiar algo: se vuelve a comprobar
     job.state = "llenando"; job.task = this._fill(job, { resume: true, note: [why, String(note).slice(0, 300)].filter(Boolean).join(" ") });
     return this.publicJob(job);
   }
@@ -487,7 +506,8 @@ export class SkyvernFlow {
       if (!job.finalButton || !job.hosts?.length) throw new Error("No pude comprobar la página ni el botón final por mi cuenta.");
       r = await this.client.pressFinal(job.sessionId, { label: job.finalButton, hosts: job.hosts, check: (page) => {
         if (job.cancelled) return "El trabajo se detuvo antes de pulsar el botón.";
-        const c = verifyFill({ expected: { ...job.ticket, ...job.profile }, page });
+        // Lo que se veía al comprobar debe seguir a la vista; lo de pantallas anteriores ya se había comprobado.
+        const c = verifyFill({ expected: { ...job.ticket, ...job.profile }, page, proven: job.check.rows.filter(r => r.status === "pantalla_anterior").map(r => r.key) });
         return c.ok ? "" : "Los datos cambiaron antes de enviar: " + c.problems.join(". ");
       }, onStep: (label) => this._ev(job, `El portal pidió confirmar y pulsé «${label}».`),
       decide: (view) => job.cancelled ? { stop: "Se detuvo durante la solicitud." } : nextStep(view, job) });
@@ -495,7 +515,7 @@ export class SkyvernFlow {
     if (job.cancelled) return; // cancel() ya dejó el trabajo en «pendiente de verificación»
     const { result, message } = readOutcome(r);
     job.submission = { result, message: this._redact(job, message), reference: null };
-    if (result === "no_se_pulso") { await this._lesson(job, "No se pudo pulsar el botón final: " + message); await this._close(job); return this._set(job, "no_solicitada", "La factura NO se solicitó: " + message); }
+    if (result === "no_se_pulso") { await this._release(job); await this._lesson(job, "No se pudo pulsar el botón final: " + message); await this._close(job); return this._set(job, "no_solicitada", "La factura NO se solicitó: " + message); }
     // Aviso conocido de rechazo previo, sin haber pulsado ninguna confirmación: no hubo factura y se dice así.
     if (!r.confirms?.length && portalHint(job.ticket)?.refusal?.test(r.after || "")) {
       job.submission.result = "rechazado_antes_de_facturar"; await this._close(job);
@@ -589,15 +609,21 @@ export class SkyvernFlow {
       await this.sleep(this.pollMs);
       try { run = await this.client.getRun(job.runId); misses = 0; }
       catch (e) { if (++misses >= 8 || (e.status >= 400 && e.status < 500 && e.status !== 429)) { await this.client.cancelRun(job.runId).catch(() => {}); throw e; } continue; }
+      if (job.state === "llenando") await this._witness(job);
       job.steps = run.step_count ?? job.steps; job.shot = safeHttps(run.screenshot_urls?.[0]) || job.shot;
     }
     const last = job.runs.at(-1); Object.assign(last, { status: run.status, steps: run.step_count ?? null, finishedAt: now(), url: last.url || skyvernAppUrl(run.app_url) });
     job.runId = null; return run;
   }
   async _lock(job) {
-    job.submissionLocked = true; this.ledger.add(job.key);
+    job.submissionLocked = true; job.lockedBefore = this.ledger.has(job.key) || this.memory.locks.has(job.key); this.ledger.add(job.key);
     if (this.ledgerFile) { mkdirSync(dirname(this.ledgerFile), { recursive: true }); appendFileSync(this.ledgerFile, JSON.stringify({ key: job.key, at: now() }) + "\n"); }
     await this.memory.lock(job.key);
+  }
+  /** El botón final no se pulsó: el ticket vuelve a quedar libre, salvo que ya tuviera un intento anterior. */
+  async _release(job) {
+    if (job.lockedBefore !== false) return;
+    try { await this.memory.release(job.key); if (this.ledgerFile) appendFileSync(this.ledgerFile, JSON.stringify({ key: job.key, released: true, at: now() }) + "\n"); this.ledger.delete(job.key); } catch { /* sigue apartado */ }
   }
   async _close(job) { if (!job.sessionId || job.closed) return; job.closed = true;
     // Cerrar sí puede repetirse sin riesgo: Skyvern pide reenviarlo si respondió 504.

@@ -13,7 +13,21 @@ const LACOMER = {
 - En «Facturar Ticket» escribe el número de 22 dígitos y elige el uso de CFDI por su descripción. Deja marcadas «Enviar Correo» y «Facturar todos los artículos».
 - OJO: el botón «Enviar» de esa pantalla consulta y FACTURA en el mismo clic. Es el botón final: no lo pulses y repórtalo en "boton_final".`,
 };
-const PORTALS = [LACOMER];
+// Visto en el portal y en su código público (31 dic 2026). El ticket solo imprime la página de la encuesta.
+const WALMART = {
+  test: /(^|\.)(walmartmexico\.com\.mx|walmart\.com(\.mx)?|miopinionwmx\.com|bodegaaurrera\.com\.mx)$/, name: /\b(wal-?mart|bodega aurrera)\b/i,
+  url: "https://facturacion.walmartmexico.com.mx/", explore: true,
+  id: /^TC\b/i, extra: /^TR\b/i, printed: /\bTC\s*#?\s*:?\s*(\d[\d ]{14,28}\d)/i,
+  // Respuesta del SAT al intentar emitir: es seguro que no hubo factura.
+  refusal: /no se identific[oó] la forma de pago/i,
+  notes: `Portal de Walmart, Walmart Express y Bodega Aurrera:
+- Inicio: cierra el aviso con «Aceptar» y pulsa «Obtener factura». Pide RFC del cliente, código postal, número de ticket (TC#) y transacción (TR#, 5 dígitos con sus ceros). Los botones tardan en responder.
+- Pantalla de datos (/address): cierra el aviso «Importante» con su «Aceptar». Llena razón social, correo y régimen; el uso de factura carga después del régimen. El «Aceptar» de este formulario NO factura: púlsalo para avanzar.
+- Si pide la forma de pago y no la tienes, detente y repórtalo como falta_dato.
+- Última pantalla (/invoiceSelection): deja «Enviar a correo electrónico» y revisa el correo. Ahí «Facturar» SÍ emite: es el botón final, no lo pulses.
+- Si el botón dice «Refacturar», el ticket ya tiene factura: repórtalo como ya_facturado.`,
+};
+const PORTALS = [LACOMER, WALMART];
 
 export function portalHint({ portalUrl = "", merchant = "" } = {}) {
   let host = ""; try { host = new URL(portalUrl).hostname.toLowerCase(); } catch { /* sin liga */ }

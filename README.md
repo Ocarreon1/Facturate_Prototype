@@ -25,7 +25,7 @@ Copia del prototipo para comparar **Skyvern** con la versión original de Browse
 3. Siguientes tickets: Skyvern recibe ese camino, la liga correcta y las fallas recientes.
 4. Si Skyvern se atora, el explorador lo rescata una vez en la misma página y el siguiente ticket se vuelve a explorar. También si el camino falla dos veces seguidas.
 
-Todavía no se ha probado con un portal real.
+Primer portal real (31 dic 2026, Walmart): el explorador recorrió las dos primeras pantallas y validó el ticket en unos 2 minutos, con $0.29 USD de Claude. Tomó «Aceptar» como botón final, pero falta una pantalla con «Facturar»; la comprobación previa lo detuvo y no se solicitó nada. Ya se corrigió; falta repetirlo.
 
 | Archivo | Qué hace |
 | --- | --- |

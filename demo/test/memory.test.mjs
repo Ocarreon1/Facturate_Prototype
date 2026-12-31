@@ -7,8 +7,8 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Memory, fileBackend, postgresBackend, aliasOf, routeText } from "../core/memory.mjs";
-import { SkyvernFlow, sameValue, safePortalUrl, TICKET_LABELS, PROFILE_LABELS } from "../core/skyvern-flow.mjs";
-import { explore, forbidPress } from "../core/explorer.mjs";
+import { SkyvernFlow, ticketFrom, sameValue, safePortalUrl, TICKET_LABELS, PROFILE_LABELS } from "../core/skyvern-flow.mjs";
+import { explore, forbidPress, isNotice } from "../core/explorer.mjs";
 import { PageDriver } from "../core/page-driver.mjs";
 
 const profile = { rfc: "XAXX010101000", legalName: "PERSONA DE PRUEBA", postalCode: "06600", taxRegime: "626 · Régimen Simplificado de Confianza", cfdiUse: "G03 · Gastos en general", email: "pruebas@example.invalid" };
@@ -73,7 +73,7 @@ test("si el explorador falla o está apagado, Skyvern continúa como antes", asy
 test("liga y conexión: usa lo aprendido solo en la misma dirección y solo tras una factura confirmada", async () => {
   const memory = new Memory(null, []), entry = "https://portal.example.invalid/tienda/", nav = learned({ entryUrl: entry });
   const bad = await run({ memory, explorer: nav, over: { pressFinal: async () => ({ pressed: true, before: "", after: "", dialogs: [] }) } }); assert.equal(bad.job.submission.result, "sin_confirmacion"); assert.equal(memory.find(ticket.portalUrl).portal.entryUrl, null);
-  const ok = await run({ memory, skyvern: [{ status: "completed", output: ready }], t: { ...ticket, purchaseDate: "2026-12-03" } }); assert.equal(ok.calls.tasks[0].url, ticket.portalUrl); assert.equal(memory.find(ticket.portalUrl).portal.entryUrl, entry);
+  const ok = await run({ memory, explorer: nav, t: { ...ticket, purchaseDate: "2026-12-03" } }); assert.equal(ok.calls.explore[0].startUrl, ticket.portalUrl); assert.equal(memory.find(ticket.portalUrl).portal.entryUrl, entry);
   const c = await run({ memory, skyvern: [{ status: "completed", output: ready }], t: { ...ticket, purchaseDate: "2026-12-04" } }); assert.equal(c.calls.tasks[0].url, entry); assert.equal(c.job.ticket.portalUrl, ticket.portalUrl);
   const d = await run({ memory, skyvern: [{ status: "completed", output: ready }], t: { ...ticket, portalUrl: ticket.portalUrl + "?t=1", purchaseDate: "2026-12-05" } }); assert.match(d.calls.tasks[0].url, /\?t=1/);
   // Otro comercio del mismo sistema: orienta, pero no cambia la liga y se explora.
@@ -103,6 +103,50 @@ test("botones: con RFC y ticket puestos no deja pulsar nada que emita la factura
   for (const t of ["buscar ticket", "siguiente", "validar", "consultar factura", "regresar", "agregar otro ticket"]) assert.equal(forbidPress(b(t), true), "", t);
   assert.equal(forbidPress(b("facturar"), false), ""); assert.ok(forbidPress(b("crear cuenta"), false));
   assert.ok(forbidPress(b("aceptar", { dialog: "¿Desea generar la factura?" }), true)); assert.equal(forbidPress(b("cancelar", { dialog: "¿Desea generar la factura?" }), true), "");
+});
+
+test("avisos: cierra los que solo informan; no acepta los que preguntan o emiten", () => {
+  const b = (dialog, t = "aceptar") => forbidPress({ labels: [t], hint: "", field: false, dialog }, true);
+  assert.equal(b("Importante: Para garantizar la correcta emisión de sus facturas, será necesario capturar nuevamente su información fiscal en cada solicitud de facturación."), "");
+  for (const t of ["Importante: ¿Desea generar la factura?", "Aviso: al aceptar se emitirá su factura", "Importante: se generará la factura", "Atención: confirme que sus datos son correctos para facturar"]) { assert.equal(isNotice(t), false, t); }
+  assert.ok(b("Importante: ¿Desea generar la factura?")); assert.ok(b("Aviso: conserve su factura", "facturar"));
+});
+
+test("pantalla final sin RFC ni ticket: solicita si el código los leyó antes; si solo lo dice Skyvern, no", async () => {
+  const last = { fields: [{ label: "Correo", value: profile.email }], text: "Facturar", urls: page.urls }, over = { readPage: async () => last, pressFinal: async (_, o) => { const problem = o.check(last); return problem ? { pressed: false, problem } : { pressed: true, before: "", after: "FACTURA ENVIADA, CONSERVE SU TICKET", dialogs: [] }; } };
+  const a = await run({ memory: new Memory(null, []), explorer: learned(), over }); assert.equal(a.job.submission.result, "confirmado_por_portal"); assert.equal(a.job.check.rows.find(r => r.key === "rfc").status, "pantalla_anterior");
+  const memory = new Memory(null, []), sky = [{ status: "completed", output: ready }];
+  const b = await run({ memory, skyvern: sky, env: { EXPLORER: "off" }, over }); assert.equal(b.job.state, "no_solicitada"); assert.match(b.job.submission.message, /RFC/);
+  // El código vio los datos mientras Skyvern llenaba la primera pantalla.
+  let n = 0; const c = await run({ memory: new Memory(null, []), skyvern: sky, env: { EXPLORER: "off" }, over: { ...over, readPage: async () => n++ ? last : page } }); assert.equal(c.job.submission.result, "confirmado_por_portal");
+  // Si la pantalla final muestra otro RFC o el dato recortado, se detiene.
+  const cut = { ...last, fields: [{ label: "RFC", value: "XAXX01010" }] }; const d = await run({ memory: new Memory(null, []), explorer: learned(), over: { ...over, readPage: async () => cut } }); assert.equal(d.job.state, "necesita_persona");
+});
+
+test("si no se pulsó el botón, el ticket queda libre; si el resultado es incierto, sigue apartado", async () => {
+  const path = file(), no = { pressFinal: async () => ({ pressed: false, problem: "no encontré el botón" }) }, unsure = { pressFinal: async () => ({ pressed: true, before: "", after: "", dialogs: [] }) };
+  const load = () => new Memory(fileBackend(path), []);
+  assert.equal((await run({ memory: load(), explorer: learned(), over: no })).job.state, "no_solicitada");
+  assert.equal((await run({ memory: load(), explorer: learned(), over: unsure })).job.submission.result, "sin_confirmacion");
+  await assert.rejects(run({ memory: load(), explorer: learned() }), /ya tuvo un intento/);
+  // Un intento repetido a propósito que no pulsa nada no borra la marca del intento incierto.
+  const memory = load(); await memory.load(); const s = await run({ memory, explorer: learned(), over: no, t: { ...ticket, purchaseDate: "2026-12-09" } });
+  const { id } = s.flow.start({ bytes: new Uint8Array([1]), mime: "image/jpeg", profile }); await s.flow.jobs.get(id).task; s.flow.confirm(id, { ticket, allowDuplicate: true }); await s.flow.jobs.get(id).task;
+  assert.equal(s.flow.get(id).state, "no_solicitada"); await assert.rejects(run({ memory: load(), explorer: learned() }), /ya tuvo un intento/);
+});
+
+test("un camino que nunca facturó y falló se vuelve a explorar", async () => {
+  const memory = new Memory(null, []); await memory.learnRoute(ticket.portalUrl, "Demo", { steps, finalButton: "Aceptar" }); await memory.fail(ticket.portalUrl, "Demo", "x");
+  const a = await run({ memory, explorer: learned() }); assert.equal(a.calls.explore.length, 1); assert.match(a.calls.explore[0].guide, /se tomó «Aceptar» como botón final, sin confirmarlo/);
+});
+
+test("Walmart: usa su portal de facturación y no la encuesta, con TC y TR", async () => {
+  const id = (label, value) => ({ label, value, kind: "other" }), tc = "12345678901234567890";
+  const f = { merchant: "Walmart Express", merchantRfc: "XAXX010101000", portalUrl: "https://www.miopinionwmx.com", ticketNumber: "010126101010", total: "81.00", purchaseDate: "01/12/26", receiptText: "", billingIdentifiers: [id("TC#", tc), id("TR#", "01234"), id("OP#", "00000501"), id("TS#", "010126101010")] };
+  const t = ticketFrom(f); assert.deepEqual([t.portalUrl, t.ticketNumber, t.otherIds], ["https://facturacion.walmartmexico.com.mx/", tc, "TR#: 01234"]);
+  assert.equal(ticketFrom({ ...f, billingIdentifiers: [], receiptText: "TDA#1 TR#01234\nTC# 1234 5678 9012 3456 7890\n" }).ticketNumber, tc);
+  const a = await run({ memory: new Memory(null, []), explorer: { ...learned(), output: { ...ready, campos: [] } }, t, over: { readPage: async () => ({ ...page, fields: [{ label: "", value: profile.rfc }, { label: "", value: tc }] }), pressFinal: async () => ({ pressed: true, before: "", after: "NO SE IDENTIFICÓ LA FORMA DE PAGO, POR FAVOR INTÉNTALO NUEVAMENTE", dialogs: [] }) } });
+  assert.equal(a.calls.explore.length, 1); assert.match(a.calls.explore[0].guide, /«Aceptar» de este formulario NO factura/); assert.equal(a.job.state, "rechazada");
 });
 
 const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p));

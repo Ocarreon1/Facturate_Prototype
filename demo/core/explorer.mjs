@@ -13,11 +13,14 @@ const PRICES = { "claude-opus-5-6": [4, 5, 0.2, 20], "claude-sonnet-5-6": [2, 2.
 const EMITS = /\b(factur\w*|emitir|emite|timbr\w*|gener\w*|solicit\w*|envi\w*|finaliz\w*|confirm\w*|submit|procesar|terminar)\b/;
 const LOOKS = /^(buscar|consultar|validar|verificar|agregar|continuar|siguiente)( (el|la|los|mi|tu|su|de|del|datos|ticket|folio|factura|otro|compra|informacion))*$/;
 const NEVER = /\b(pagar|elimin\w*|cancelar (la |mi |esta )?factura|crear (una |mi )?cuenta|registrar(me|se)|refactur\w*|sustitu\w*|nota de credito|donar|suscrib\w*)\b/;
+/** Aviso que solo informa: no pregunta nada ni anuncia que algo se va a emitir. */
+export const isNotice = (text) => { const t = plain(text).replace(/^[^a-z0-9¿]+/, ""); return /^(importante|aviso|atencion|informacion|nota)\b/.test(t) && !/[¿?]|desea|segur[oa]|confirm|correct[oa]s|al (aceptar|continuar|dar|pulsar|hacer)|se (va a |van a )?(gener|emit|factur|timbr|envi|solicit)/.test(t); };
 /** Motivo para no pulsar, o "". Con el RFC y el ticket ya puestos, todo botón que pueda facturar es el final. */
 export function forbidPress(info, armed) {
   const names = [...info.labels, info.hint].filter(Boolean);
   if (names.some(t => NEVER.test(t))) return "Ese botón hace algo distinto a pedir esta factura.";
   if (!armed || info.field) return "";
+  if (info.dialog && isNotice(info.dialog) && info.labels.every(t => /^(aceptar|entendido|enterado|cerrar|ok)$/.test(t)) && info.labels.length) return "";
   if (!info.labels.length) return "No tiene texto y los datos ya están puestos: podría facturar.";
   if (/(desea|segur|confirm|correct|¿)[^]*(factur|timbr|cfdi|gener|emit)/.test(plain(info.dialog)) && !/^(no|cancelar|cerrar|regresar|volver|corregir|editar)\b/.test(info.labels[0])) return "Esa ventana confirma la factura. Es el paso final.";
   return info.labels.some(t => EMITS.test(t) && !LOOKS.test(t)) ? "Ese botón puede emitir la factura. Es el botón final: no lo pulses. Si todo está lleno, usa terminar con estado listo_para_enviar." : "";
