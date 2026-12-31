@@ -136,6 +136,10 @@ test("conexión: sin proxy si el portal usa otro puerto, y un solo cambio si el 
   const a = await run([ready], { ...ticket, portalUrl: "https://facturas.example.invalid:9308/facturar/" }); assert.deepEqual(a.used, ["NONE"]);
   const b = await run([blocked, ready]); assert.deepEqual(b.used, ["RESIDENTIAL_MX", "NONE"]); assert.equal(b.client.calls.presses.length, 1); assert.equal(b.job.state, "pendiente_verificacion");
   const c = await run([blocked, blocked, ready]); assert.equal(c.used.length, 2); assert.equal(c.job.state, "necesita_persona"); assert.equal(c.client.calls.presses.length, 0);
+  // Skyvern también puede terminar «completed» y contar el fallo en el mensaje.
+  const told = { status: "completed", output: { estado: "necesita_persona", mensaje: "La página no abrió tras dos intentos: net::ERR_SOCKS_CONNECTION_FAILED.", campos: [] } };
+  const e = await run([told, ready]); assert.deepEqual(e.used, ["RESIDENTIAL_MX", "NONE"]); assert.equal(e.client.calls.presses.length, 1);
+  const g = await run([told, told, ready]); assert.equal(g.used.length, 2); assert.equal(g.job.state, "necesita_persona"); assert.equal(g.client.calls.presses.length, 0);
   // Si ya se había escrito algo, no se vuelve a empezar solo.
   const d = await run([{ ...blocked, output: { ...blocked.output, campos: [{ dato: "rfc", valor: "XAXX010101000" }] } }, ready]); assert.equal(d.used.length, 1); assert.equal(d.client.calls.presses.length, 0);
 });
