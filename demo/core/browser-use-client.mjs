@@ -200,7 +200,9 @@ async function readAll(send) {
 export const readPageOverCdp = (address, headers) => withCdp(address, headers, 25_000, ({ send }) => readAll(send));
 
 const buttonExpr = (label, press) => `(() => {${PAGE_LIB}
-  const found = buttons(document).filter(el => labels(el).includes(norm(${JSON.stringify(label)})));
+  let found = buttons(document).filter(el => labels(el).includes(norm(${JSON.stringify(label)})));
+  // Con textos repetidos se descartan solo las ligas del menú, que llevan a otra página (gasofac.mx). Si queda más de uno, no se adivina.
+  if (found.length > 1) found = found.filter(el => !(el.tagName === "A" && el.closest("nav,[role=navigation]") && /^(?!#|javascript:)./i.test((el.getAttribute("href") || "").trim())));
   if (${press ? "true" : "false"} && found.length === 1) { found[0].scrollIntoView({ block: "center" }); found[0].click(); }
   return found.length;
 })()`;

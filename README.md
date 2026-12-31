@@ -30,7 +30,12 @@ Copia de la App 3 para comparar **Browser Use** con Skyvern. La lectura del tick
 
 Pruebas: `npm test` (datos sintéticos y Browser Use simulado). Claves y despliegue: `DEPLOY.md`.
 
-**Estado (31 dic 2026):** sin probar con una cuenta real de Browser Use ni con un portal real.
+**Estado (31 dic 2026):** probado con portales reales. GOGAS: factura emitida al primer intento, con XML y PDF
+descargados. gasofac.mx: se detuvo sin solicitar porque el menú repite el texto del botón final; corregido, falta
+repetirlo. En ambos llenó el portal el explorador: todavía no se comprueba que el agente de Browser Use repita un camino aprendido.
+
+Si la app descarga un XML timbrado con el RFC del cliente y el total del ticket, la factura se da por obtenida sin
+esperar el correo. Los archivos solo viven en la memoria del servidor: se pierden si se reinicia o se publica otra versión.
 
 El motor de recetas descrito abajo sigue en el repositorio como referencia, pero esta app ya no lo usa
 (tampoco `demo/ui.html` ni `demo/review.html`).

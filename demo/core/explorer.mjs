@@ -55,7 +55,7 @@ export function toolsFor(keys) {
     tool("ir", "Abre una dirección que hayas visto como enlace en estas páginas.", { url: { type: "string" } }, ["url"]),
     tool("mirar", "Vuelve a leer la página. Con captura=true también la ves como imagen.", { captura: { type: "boolean" }, segundos: { type: "integer", description: "Espera antes de mirar, de 0 a 10" } }, []),
     tool("pedir_captcha", "Pide que se resuelva el CAPTCHA visible. Úsalo justo antes de avanzar, con lo demás ya lleno.", {}, []),
-    tool("terminar", "Termina el recorrido.", { estado: { type: "string", enum: ["listo_para_enviar", "necesita_persona", "falta_dato", "datos_distintos", "rechazado", "ya_facturado", "ya_se_envio"] }, mensaje: { type: "string", description: "Qué pasó, en una frase. Incluye el texto exacto del portal si rechazó algo." }, boton_final: { type: "string", description: "Texto exacto del botón final que falta pulsar" }, notas: { type: "string", description: "Consejos para quien repita este portal con OTRO ticket: cómo llegar, qué engaña, plazos y reglas. Sin datos de este ticket ni del cliente." } }, ["estado", "mensaje"]),
+    tool("terminar", "Termina el recorrido.", { estado: { type: "string", enum: ["listo_para_enviar", "necesita_persona", "falta_dato", "datos_distintos", "rechazado", "ya_facturado", "ya_se_envio"] }, mensaje: { type: "string", description: "Qué pasó, en una frase. Incluye el texto exacto del portal si rechazó algo." }, boton_final: { type: "string", description: "Texto exacto del botón final que falta pulsar" }, otro_correo: { type: "boolean", description: "true si el portal mostró o sugirió para este cliente un correo guardado distinto al suyo" }, notas: { type: "string", description: "Consejos para quien repita este portal con OTRO ticket: cómo llegar, qué engaña, plazos y reglas. Sin datos de este ticket ni del cliente." } }, ["estado", "mensaje"]),
   ];
 }
 
@@ -185,10 +185,10 @@ export async function explore({ client, model = "claude-opus-5-6", effort = "med
     }
     if (cancelled()) return done({}, { failed: "cancelado" });
     if (end) {
-      const { estado, mensaje = "", boton_final = "", notas = "" } = end.input || {};
+      const { estado, mensaje = "", boton_final = "", notas = "", otro_correo = false } = end.input || {};
       if (!toolsFor(keys).at(-1).input_schema.properties.estado.enum.includes(estado)) return done({}, { failed: "respuesta no válida" });
       // «Listo» exige haber puesto o visto el RFC y el ticket; si no, sigue trabajando.
-      if (estado !== "listo_para_enviar" || (armed(view) && boton_final)) { const out = done({ estado, mensaje: String(mensaje), boton_final: String(boton_final) }); out.route.notes = scrub(notas); return out; }
+      if (estado !== "listo_para_enviar" || (armed(view) && boton_final)) { const out = done({ estado, mensaje: String(mensaje), boton_final: String(boton_final), otro_correo: otro_correo === true }); out.route.notes = scrub(notas); return out; }
       results.push(...calls.slice(calls.indexOf(end)).map(c => ({ type: "tool_result", tool_use_id: c.id, is_error: true, content: "Todavía no: falta el RFC, el identificador del ticket o el texto del botón final." })));
     }
     const seen = await look(shot).catch(e => [{ type: "text", text: "No pude leer la página: " + String(e.message).slice(0, 150) }]);

@@ -210,7 +210,7 @@ test("explorador en Chrome: llega desde el sitio general, corrige un campo, avan
       () => [["pulsar", { elemento: "Siguiente" }], ["pulsar", { elemento: "Siguiente" }]],
       () => [["escribir", { elemento: "Régimen", dato: "taxRegime" }], ["escribir", { elemento: "Clave", dato: "rfc" }], ["escribir", { elemento: "CP", dato: "postalCode" }]],
       () => [["pulsar", { elemento: "Generar factura" }]],
-      () => [["terminar", { estado: "listo_para_enviar", mensaje: "Listo", boton_final: "Generar factura", notas: "El ticket 000010105 va sin ceros." }]],
+      () => [["terminar", { estado: "listo_para_enviar", mensaje: "Listo", boton_final: "Generar factura", otro_correo: true, notas: "El ticket 000010105 va sin ceros." }]],
     ];
     let usageSeen = 0;
     const client = { messages: { create: async (o) => { const text = [...o.messages].reverse().find(m => m.role === "user").content.filter(c => c.type === "text").map(c => c.text).join("\n"); sent.push(JSON.parse(JSON.stringify(o.messages.at(-1)))); usageSeen++;
@@ -219,7 +219,7 @@ test("explorador en Chrome: llega desde el sitio general, corrige un campo, avan
     const scrub = (t) => t.replaceAll("000010105", "[ticketNumber]");
     const r = await explore({ client, driver: new PageDriver(async () => ws, {}, { settleMs: 250 }), ticket, profile, startUrl: base + "/", helpers: { sameValue, dateKey, safePortalUrl, labels: { ...TICKET_LABELS, ...PROFILE_LABELS }, scrub }, onCaptcha: async () => ({ ok: false }) });
     const said = (n) => sent[n].content.filter(c => c.type === "tool_result").map(c => c.content), all = JSON.stringify(sent);
-    assert.equal(issued, 0); assert.equal(r.failed, undefined); assert.equal(r.output.estado, "listo_para_enviar");
+    assert.equal(issued, 0); assert.equal(r.failed, undefined); assert.equal(r.output.estado, "listo_para_enviar"); assert.equal(r.output.otro_correo, true);
     assert.match(said(2)[1], /«0000101», que no coincide/); assert.equal(said(2)[3], "Quedó escrito."); // el total perdía una tecla y se repitió
     assert.match(said(3)[0], /no corresponde/); assert.equal(said(3)[1], "Quedó escrito."); assert.match(said(3)[2], /Solo puedo abrir/);
     assert.match(JSON.stringify(sent[4]), /Pregunta que cancelé/); assert.match(said(5)[1], /No se hizo/); assert.equal(said(6)[0], "Quedó escrito."); assert.match(said(6)[1], /contraseñas/); assert.equal(said(6)[2], "Quedó escrito."); assert.match(said(7)[0], /botón final/);

@@ -98,6 +98,7 @@
       <h2>Estado</h2>
       <div id="state" style="font-size:18px;font-weight:600">Sin trabajo en curso</div>
       <div id="stateNote" class="muted" style="margin-top:6px;font-size:14px">Llena tus datos y sube un ticket para empezar.</div>
+      <p class="muted hidden" id="mailNote"></p>
       <div id="error" class="banner alert hidden" role="alert"></div>
       <div id="needs" class="hidden">
         <label style="margin-top:12px"><span>Indicación (opcional). El navegador espera unos 15 minutos (2 con el plan gratis).</span><input id="note" maxlength="300" placeholder="Ejemplo: ya inicié sesión, continúa con el ticket"></label>
@@ -124,7 +125,7 @@
 <script>
 const $=id=>document.getElementById(id), KEY="facturate.app4.perfil", PAGO=["01 · Efectivo", "03 · Transferencia electrónica de fondos", "04 · Tarjeta de crédito", "28 · Tarjeta de débito"];
 const LABELS={portalUrl:"Portal de facturación",merchant:"Comercio",merchantRfc:"RFC del comercio",branchName:"Sucursal",storeCode:"Número de tienda",purchaseDate:"Fecha de compra",purchaseTime:"Hora",total:"Total",ticketNumber:"Número de ticket",folio:"Folio",referencia:"Referencia de facturación",otherIds:"Otros identificadores",paymentForm:"Forma de pago"};
-const STATES={leyendo:["Leyendo el ticket","Tarda unos segundos."],revisar_datos:["Revisa los datos","Nada se ha enviado a Browser Use todavía."],abriendo:["Abriendo el navegador","Browser Use lo está preparando."],llenando:["Llenando el portal","No tienes que hacer nada. Te avisaremos."],verificando:["Verificando los datos","Se comparan con lo que muestra el portal."],necesita_persona:["La app necesita tu ayuda",""],enviando:["Solicitando la factura","Se completan las confirmaciones del portal."],no_solicitada:["No se solicitó la factura",""],pendiente_verificacion:["Revisa tu correo: ¿llegó la factura?",""],factura_recibida:["Factura recibida","Confirmada por ti."],sin_factura:["La factura no ha llegado","Puede tardar unos minutos. Revisa también el correo no deseado antes de hacer otro intento."],rechazada:["El portal rechazó el ticket",""],cancelada:["Trabajo detenido",""],error:["No se pudo continuar",""]};
+const STATES={leyendo:["Leyendo el ticket","Tarda unos segundos."],revisar_datos:["Revisa los datos","Nada se ha enviado a Browser Use todavía."],abriendo:["Abriendo el navegador","Browser Use lo está preparando."],llenando:["Llenando el portal","No tienes que hacer nada. Te avisaremos."],verificando:["Verificando los datos","Se comparan con lo que muestra el portal."],necesita_persona:["La app necesita tu ayuda",""],enviando:["Solicitando la factura","Se completan las confirmaciones del portal."],no_solicitada:["No se solicitó la factura",""],pendiente_verificacion:["Revisa tu correo: ¿llegó la factura?",""],factura_recibida:["Ya tienes tu factura","Confirmada por ti."],sin_factura:["La factura no ha llegado","Puede tardar unos minutos. Revisa también el correo no deseado antes de hacer otro intento."],rechazada:["El portal rechazó el ticket",""],cancelada:["Trabajo detenido",""],error:["No se pudo continuar",""]};
 const CHECK={comprobado:"Comprobado en el navegador",pantalla_anterior:"Comprobado en una pantalla anterior",segun_agente:"Solo según Browser Use",no_visible:"No visible en esta pantalla",distinto:"Es distinto"};
 let job=null, timer=null, reviewed=null, busy=false;
 const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n;};
@@ -152,11 +153,18 @@ async function poll(){
 const btn=(text,cls,fn)=>el("button",{type:"button",className:cls,textContent:text,onclick:fn});
 const act=(name,extra={})=>call("/api/"+name,{jobId:job.id,...extra});
 let drawn="", shownState="";
+// El correo se guarda solo en este navegador; el servidor no lo devuelve.
+const saved=new Set(), askedEmail=()=>{try{const a=JSON.parse(localStorage.getItem(KEY+"-correo")||"{}");return a.id===job.id?a.email:"";}catch{return "";}};
+const rememberEmail=(email)=>{try{if(job)localStorage.setItem(KEY+"-correo",JSON.stringify({id:job.id,email}));}catch{}};
 function render(){
   if(!job?.events)return;
   const [title,note]=STATES[job.state]||[job.state,""];
   $("state").textContent=title;
-  $("stateNote").textContent=(job.needs?.message||note||job.events.at(-1)?.message||"")+(job.state==="pendiente_verificacion"&&job.submission?" El portal: "+(job.submission.message||"sin mensaje")+(job.submission.reference?" (folio "+job.submission.reference+")":""):"");
+  const byXml=job.state==="factura_recibida"&&job.verification?.by==="xml", asked=askedEmail();
+  $("stateNote").textContent=(byXml?"La app descargó el XML y comprobó tu RFC y el total. Guarda los archivos ahora: se borran si la app se reinicia.":job.needs?.message||note||job.events.at(-1)?.message||"")+(job.state==="pendiente_verificacion"&&job.submission?" El portal: "+(job.submission.message||"sin mensaje")+(job.submission.reference?" (folio "+job.submission.reference+")":""):"");
+  const sent=job.submission&&["pendiente_verificacion","factura_recibida","sin_factura"].includes(job.state);
+  show("mailNote",Boolean(sent&&(asked||job.otherEmail)));
+  $("mailNote").textContent=(asked?"La app pidió el envío a "+asked+". ":"")+(job.otherEmail?"El portal tiene guardado otro correo con tu RFC: la copia pudo llegar ahí.":"");
   show("needs",job.state==="necesita_persona"); show("reviewForm",job.state==="revisar_datos");
   if(job.state==="revisar_datos"&&reviewed!==job.id){
     reviewed=job.id;
@@ -171,11 +179,11 @@ function render(){
   if(shownState!==job.state){ shownState=job.state; memory(); if(innerWidth<=900)$("state").scrollIntoView({block:"center"}); }
   const key=[job.id,job.state,job.liveUrl,job.files,busy].join("|");
   if(key!==drawn){
-    drawn=key; const a=(job.files||[]).map(k=>el("a",{className:"btn primary",href:"/api/file?id="+encodeURIComponent(job.id)+"&kind="+k,download:"",textContent:"Guardar "+k.toUpperCase()}));
+    drawn=key; const a=(job.files||[]).map(k=>el("a",{className:"btn primary",href:"/api/file?id="+encodeURIComponent(job.id)+"&kind="+k,download:"",onclick:()=>saved.add(job.id+k),textContent:"Guardar "+k.toUpperCase()}));
     if(job.liveUrl&&!["revisar_datos","leyendo"].includes(job.state))a.push(el("a",{className:"btn ghost",href:job.liveUrl,target:"_blank",rel:"noopener noreferrer",textContent:"Abrir el navegador del portal"}));
-    if(job.state==="necesita_persona")a.push(btn("Ya lo resolví, continuar","primary",()=>act("resume",{note:$("note").value,profile:profile()})));
+    if(job.state==="necesita_persona")a.push(btn("Ya lo resolví, continuar","primary",async()=>{const p=profile(),r=await act("resume",{note:$("note").value,profile:p});if(r?.job){rememberEmail(p.email);render();}}));
     if(job.state==="pendiente_verificacion")a.push(btn("Sí, recibí la factura","primary",()=>act("verify",{arrived:true})),...((job.files||[]).includes("xml")?[]:[btn("No ha llegado","ghost",()=>act("verify",{arrived:false}))]));
-    if(["sin_factura","no_solicitada","rechazada","cancelada"].includes(job.state)&&job.ticket)a.push(btn("Hacer otro intento","primary",()=>act("retry",{profile:profile()})));
+    if(["sin_factura","no_solicitada","rechazada","cancelada"].includes(job.state)&&job.ticket)a.push(btn("Hacer otro intento","primary",async()=>{const p=profile(),r=await act("retry",{profile:p});if(r?.job){rememberEmail(p.email);render();}}));
     if(["leyendo","revisar_datos","abriendo","llenando","verificando","necesita_persona","enviando"].includes(job.state))a.push(btn("Detener","ghost",()=>act("cancel")));
     $("actions").replaceChildren(...a);
   }
@@ -194,8 +202,9 @@ $("startForm").onsubmit=async e=>{
   if(!f)return fail("Elige la foto o el PDF del ticket.");
   if(f.size>8e6)return fail("El archivo pesa más de 8 MB.");
   if(job&&!["factura_recibida","sin_factura","no_solicitada","rechazada","cancelada","error"].includes(job.state))return fail("Termina o detén el trabajo actual antes de empezar otro.");
+  if((job?.files||[]).some(k=>!saved.has(job.id+k))&&!confirm("¿Ya guardaste el XML y el PDF de la factura anterior? Al leer otro ticket dejan de verse aquí."))return;
   const url=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f);});
-  await call("/api/start",{imageBase64:url.split(",")[1],mime:f.type,profile:profile()});
+  const p=profile(), r=await call("/api/start",{imageBase64:url.split(",")[1],mime:f.type,profile:p}); if(r?.job){rememberEmail(p.email);render();}
 };
 $("reviewForm").onsubmit=async e=>{
   e.preventDefault(); const ticket=Object.fromEntries([...document.querySelectorAll("[data-t]")].map(i=>[i.dataset.t,i.value.trim()]));

@@ -62,11 +62,13 @@ test("descarga: guarda solo el XML de este ticket, y con él ya no permite pedir
   const good = xml(ticket.total), offer = (list) => ({ downloadInvoice: async (_, o) => { const files = {}; for (const b of list) if (!files.xml && o.accept("xml", b)) files.xml = b; files.pdf = Buffer.from("%PDF-1.4"); return { files, problem: "" }; } });
   const a = await filled([ready], offer([xml("999.99"), xml(ticket.total, "BBB010101BBB"), good]));
   assert.deepEqual(a.job.files.sort(), ["pdf", "xml"]); assert.equal(a.flow.file(a.id, "xml").bytes, good); assert.match(a.flow.file(a.id, "xml").name, /^factura-0000.*\.xml$/);
-  assert.equal(a.job.state, "pendiente_verificacion"); assert.equal(a.client.calls.close, 1); assert.equal(JSON.stringify(a.job).includes("Comprobante"), false);
-  assert.throws(() => a.flow.verify(a.id, { arrived: false }), /ya descargó el XML/); assert.throws(() => a.flow.file(a.id, "otro"), /no está disponible/);
-  const b = await filled([ready], offer([xml("999.99")])); assert.deepEqual(b.job.files, ["pdf"]); assert.match(b.job.events.at(-1).message, /no coincide/);
+  assert.equal(a.job.state, "factura_recibida"); assert.equal(a.job.verification.by, "xml"); assert.equal(a.client.calls.close, 1); assert.equal(JSON.stringify(a.job).includes("Comprobante"), false);
+  assert.throws(() => a.flow.verify(a.id, { arrived: false })); assert.throws(() => a.flow.retry(a.id, { profile })); assert.throws(() => a.flow.file(a.id, "otro"), /no está disponible/);
+  const b = await filled([ready], offer([xml("999.99")])); assert.deepEqual(b.job.files, ["pdf"]); assert.equal(b.job.state, "pendiente_verificacion"); assert.match(b.job.events.at(-1).message, /no coincide/);
   // Si la descarga falla, la factura sigue solicitada y no se pulsa nada más.
   const c = await filled([ready], { downloadInvoice: async () => { throw new Error("Se cortó"); } }); assert.equal(c.job.state, "pendiente_verificacion"); assert.equal(c.client.calls.presses.length, 1); assert.equal(c.client.calls.close, 1);
+  // Si el portal guarda otro correo, se avisa sin mostrar ninguno.
+  const d = await filled([{ ...ready, output: { ...ready.output, otro_correo: true } }]); assert.equal(d.job.otherEmail, true); assert.match(d.job.events.map(e => e.message).join(" "), /guardado otro correo/); assert.equal(a.job.otherEmail, false);
   let tried = 0; await filled([ready], { pressFinal: async () => uncertain, downloadInvoice: async () => { tried++; } }); assert.equal(tried, 0);
 });
 
@@ -371,6 +373,7 @@ test("clic final en Chrome: un solo clic, solo en el portal comprobado y solo si
   let hits = 0, loaded = () => {};
   const html = (extra = "", handler = "send()") => `<!doctype html><input aria-label="RFC" value="XAXX010101000"><button disabled>Facturar</button><button style="display:none">Facturar</button><button onclick="${handler}"> Facturar </button>${extra}<p id=o></p><script>async function send(){o.textContent="Cargando...";await fetch("/hit",{method:"POST"});setTimeout(()=>o.textContent="Factura generada con éxito",300)}</script>`;
   const pages = { "/ok": html(), "/confirma": html("", "if(confirm('¿Facturar?')){send()} if(confirm('¿Otra vez?')){send()}"), "/doble": html("<button onclick='send()'>Facturar</button>"), "/sin": "<p>Example Domain</p>" };
+  const link = "<a href='/sin'><span>Facturar</span></a>"; pages["/menu"] = html(`<nav>${link}</nav>`); pages["/menu-doble"] = html(`<nav>${link}</nav><button onclick='send()'>Facturar</button>`); pages["/fuera"] = html(link);
   // Como OfficeMax: Facturar → vista previa → última confirmación → descarga.
   const chain = (total) => `<!doctype html><button onclick="p.classList.add('show')">Facturar</button><style>.modal{display:none}.modal.show{display:block}</style>
     <div class=modal id=p><div>Vista previa</div><div>RFC: XAXX010101000</div><div>TOTAL: MX$${total}</div><button>Cancelar</button><button onclick="p.classList.remove('show');q.classList.add('show')">Continuar</button></div>
@@ -395,7 +398,9 @@ test("clic final en Chrome: un solo clic, solo en el portal comprobado y solo si
     const all = await run("/cadena", { decide }); assert.equal(all.hits, 1, all.problem); assert.deepEqual(all.confirms, ["continuar", "facturar"]); assert.equal(readOutcome(all).result, "confirmado_por_portal");
     const bad = await run("/otro-total", { decide }); assert.equal(bad.hits, 0); assert.match(bad.stopped, /otro total/);
     const stuck = await run("/terca", { decide }); assert.equal(stuck.hits, 1); assert.equal(readOutcome(stuck).result, "sin_confirmacion");
-    for (const [path, over, why] of [["/doble", {}, /2 botones/], ["/sin", {}, /No encontré/], ["/ok", { hosts: ["otro.example.invalid"] }, /No encontré/], ["/ok", { check: () => "Los datos cambiaron" }, /cambiaron/]]) {
+    // Como gasofac.mx: el menú repite el texto del botón final. Solo se descarta la liga del menú que lleva a otra página.
+    const nav = await run("/menu"); assert.equal(nav.hits, 1, nav.problem);
+    for (const [path, over, why] of [["/doble", {}, /2 botones/], ["/menu-doble", {}, /2 botones/], ["/fuera", {}, /2 botones/], ["/sin", {}, /No encontré/], ["/ok", { hosts: ["otro.example.invalid"] }, /No encontré/], ["/ok", { check: () => "Los datos cambiaron" }, /cambiaron/]]) {
       const r = await run(path, over); assert.equal(r.hits, 0); assert.equal(r.pressed, false); assert.match(r.problem, why);
     }
   } finally { chrome.kill(); site.closeAllConnections(); site.close(); }

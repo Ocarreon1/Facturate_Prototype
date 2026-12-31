@@ -185,6 +185,7 @@ export const FILL_SCHEMA = {
     estado: { type: "string", enum: ["listo_para_enviar", "necesita_persona", "falta_dato", "datos_distintos", "rechazado", "ya_facturado", "ya_se_envio"], description: "Situación al detenerse. ya_facturado si el ticket ya tenía factura de antes. ya_se_envio si la factura ya fue solicitada o emitida." },
     mensaje: { type: "string", description: "Qué pasó o qué falta, en español y en una frase. Incluye el mensaje textual del portal si hay uno." },
     boton_final: { type: "string", description: "Texto visible del botón final que NO se pulsó" },
+    otro_correo: { type: "boolean", description: "true si el portal mostró o sugirió para este cliente un correo guardado distinto al suyo" },
     campos: { type: "array", items: { type: "object", required: ["dato", "valor"], properties: { dato: { type: "string", enum: VERIFY }, valor: { type: "string", description: "Valor exacto visible en el portal" } } } },
   },
 };
@@ -506,7 +507,7 @@ export class BrowserUseFlow {
     if (page) job.hosts = page.urls.map(u => new URL(u).host);
     job.check = verifyFill({ expected: { ...job.ticket, ...job.profile }, reported: Array.isArray(out.campos) ? out.campos : [], page, proven: job.proven });
     if (!job.check.ok) { await this._lesson(job, "Al comprobar los datos: " + job.check.problems.join(". ")); job.needs = { kind: "datos_distintos", message: job.check.problems.join(". ") + "." }; return this._set(job, "necesita_persona", "No se puede enviar todavía. " + job.needs.message); }
-    if (job.check.rows.some(r => r.key === "email" && r.status === "distinto")) job.emailNote = "El portal tiene guardado otro correo: la factura puede llegar ahí.";
+    if (out.otro_correo === true || job.check.rows.some(r => r.key === "email" && r.status === "distinto")) job.otherEmail = true;
     // Se reserva ANTES del primer clic, y este tramo no se repite nunca dentro del mismo trabajo.
     if (job.submissionLocked) return;
     try { await this._lock(job); } catch { return this._stop(job, "error", "No pude guardar el registro que evita duplicados, así que no seguí."); }
@@ -551,7 +552,7 @@ export class BrowserUseFlow {
     }
     const before = /anteriormente|ya (fue|ha sido|esta|habia sido) factur/.test(plain(message));
     const text = { confirmado_por_portal: before ? "El portal dice que este ticket ya tenía factura. Búscala en tu correo antes de hacer otro intento." : "Factura solicitada: el portal la confirmó. Revisa tu correo.", rechazado_por_portal: "El portal mostró un rechazo después de solicitarla." }[result] || "No quedó claro si se solicitó. Abre el navegador para ver el portal antes de que se cierre (unos 15 minutos; 2 con el plan gratis) y no repitas la solicitud.";
-    this._set(job, "pendiente_verificacion", text + (job.emailNote ? " " + job.emailNote : ""));
+    this._set(job, "pendiente_verificacion", text + (job.otherEmail ? " El portal tiene guardado otro correo: la factura puede llegar ahí." : ""));
     if (result === "confirmado_por_portal" && !before) await this._learnSuccess(job);
     else if (result === "sin_confirmacion") await this._lesson(job, "Tras el botón final no quedó claro el resultado: " + message);
     // El resultado ya quedó registrado: una falla al descargar no lo cambia ni provoca otra solicitud.
@@ -576,6 +577,8 @@ export class BrowserUseFlow {
     job.files = r.files; if (r.files.xml) job.uuid = readCfdi(r.files.xml).uuid;
     const got = ["pdf", "xml"].filter(k => r.files[k]).map(k => k.toUpperCase());
     this._ev(job, (got.length ? `Descargué ${got.join(" y ")}. Guárdalos ahora: la app no los conserva si se reinicia.${got.length < 2 && r.problem ? " Faltó un archivo. " + r.problem : ""}` : "No pude descargar los archivos; búscalos en tu correo o en el portal. " + (r.problem || "")) + (other && !r.files.xml ? " El XML que ofreció el portal no coincide con el RFC o el total del ticket y no lo guardé." : ""));
+    // Un XML timbrado con el RFC y el total de este ticket ES la factura: no hace falta esperar el correo.
+    if (r.files.xml && job.state === "pendiente_verificacion") { job.verification = { arrived: true, by: "xml", at: now() }; return this._set(job, "factura_recibida", "Factura obtenida: el XML trae tu RFC y el total del ticket."); }
     this._record(job, job.events.at(-1).message);
   }
   /** Archivo descargado, para entregarlo a la persona. */
@@ -669,7 +672,7 @@ export class BrowserUseFlow {
 
   publicJob(job) {
     const { id, state, ticket, events, runs, steps, check, finalButton, needs, submission, verification, submissionLocked, createdAt, doubts, retryOf } = job;
-    return { id, state, active: ACTIVE.has(state), ticket, events, runs, steps: steps ?? null, check: check || null, finalButton: finalButton || null, needs: needs || null, liveUrl: job.closed ? null : job.liveUrl || null, submission: submission || null, verification: verification || null, submissionLocked, createdAt, doubts: doubts || [], explorer: job.explorer ? { turns: job.explorer.turns, usd: Number(job.explorer.usd.toFixed(3)) } : null, agentUsd: job.agentUsd ?? null, retryOf: retryOf || null, files: Object.keys(job.files || {}), uuid: job.uuid || null };
+    return { id, state, active: ACTIVE.has(state), ticket, events, runs, steps: steps ?? null, check: check || null, finalButton: finalButton || null, needs: needs || null, liveUrl: job.closed ? null : job.liveUrl || null, submission: submission || null, verification: verification || null, submissionLocked, createdAt, doubts: doubts || [], explorer: job.explorer ? { turns: job.explorer.turns, usd: Number(job.explorer.usd.toFixed(3)) } : null, agentUsd: job.agentUsd ?? null, otherEmail: Boolean(job.otherEmail), retryOf: retryOf || null, files: Object.keys(job.files || {}), uuid: job.uuid || null };
   }
   get(id) { return this.publicJob(this._job(id)); }
 }
