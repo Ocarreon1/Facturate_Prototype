@@ -1,4 +1,4 @@
-// Lo que ya se sabe de algunos portales. Son notas para Skyvern y la dirección correcta, no un guion por sitio.
+// Lo que ya se sabe de algunos portales. Son notas para Browser Use y la dirección correcta, no un guion por sitio.
 const LACOMER = {
   test: /(^|\.)(lacomer|sumesa|citymarket|fresko)\.com\.mx$/, name: /\b(la comer|sumesa|city ?market|fresko|comercial city fresko)\b/i,
   url: "https://www.lacomer.com.mx/emision-cfdiwebangular/#/lacomer",

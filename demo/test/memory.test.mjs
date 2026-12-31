@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Memory, fileBackend, postgresBackend, aliasOf, routeText } from "../core/memory.mjs";
-import { SkyvernFlow, ticketFrom, sameValue, safePortalUrl, TICKET_LABELS, PROFILE_LABELS } from "../core/skyvern-flow.mjs";
+import { BrowserUseFlow, ticketFrom, ticketKey, sameValue, safePortalUrl, TICKET_LABELS, PROFILE_LABELS } from "../core/browser-use-flow.mjs";
 import { explore, forbidPress, isNotice } from "../core/explorer.mjs";
 import { PageDriver } from "../core/page-driver.mjs";
 
@@ -19,12 +19,12 @@ const ready = { estado: "listo_para_enviar", mensaje: "Listo", boton_final: "Fac
 const steps = [{ accion: "escribir", campo: "Ticket", dato: "ticketNumber", formato: "sin ceros a la izquierda" }, { accion: "pulsar", texto: "Buscar" }];
 const PRIVATE = /XAXX010101000|PERSONA DE PRUEBA|06600|pruebas@example|10105|402\.00/;
 
-async function run({ memory, explorer, skyvern = [], over = {}, env = {}, t = ticket }) {
-  const calls = { explore: [], tasks: [], sessions: [], presses: 0 };
-  const client = { createSession: async (o) => { calls.sessions.push(o.proxyLocation); return { browser_session_id: "pbs", app_url: "" }; }, closeSession: async () => {}, cancelRun: async () => {}, driver: () => ({}),
-    runTask: async (o) => { calls.tasks.push(o); return { run_id: "t" + calls.tasks.length, status: "queued" }; }, getRun: async () => skyvern[calls.tasks.length - 1], readPage: async () => page,
+async function run({ memory, explorer, agent = [], over = {}, env = {}, t = ticket }) {
+  const calls = { explore: [], tasks: [], sessions: [], stopped: [], presses: 0 };
+  const client = { openBrowser: async (o) => { calls.sessions.push(o.proxyCountry); return { id: "suelto" + calls.sessions.length, liveUrl: null }; }, stopBrowser: async (id) => { calls.stopped.push(id); }, runBrowser: async () => ({ id: "del_agente", liveUrl: null }), waitCaptcha: async () => ({ ok: false, message: "no pudo" }), cancelRun: async () => {}, driver: () => ({}),
+    startRun: async (o) => { calls.tasks.push(o); calls.sessions.push(o.proxyCountry); return { id: "t" + calls.tasks.length, sessionId: o.sessionId || "s" + calls.tasks.length, status: "queued" }; }, getRun: async () => agent[calls.tasks.length - 1], readPage: async () => page,
     pressFinal: async (_, o) => { const problem = o.check(page); if (problem) return { pressed: false, problem }; calls.presses++; return { pressed: true, before: "", after: "Su factura ha sido enviada", dialogs: [] }; }, downloadInvoice: async () => ({ files: {}, problem: "" }), ...over };
-  const flow = new SkyvernFlow({ env: { ANTHROPIC_API_KEY: "x", ...env }, client, memory, pollMs: 0, sleep: async () => {}, readTicket: async () => ({ fields: { ...t } }), runExplorer: async (o) => { calls.explore.push(o); return typeof explorer === "function" ? explorer(o, calls) : explorer; } });
+  const flow = new BrowserUseFlow({ env: { ANTHROPIC_API_KEY: "x", ...env }, client, memory, pollMs: 0, sleep: async () => {}, readTicket: async () => ({ fields: { ...t } }), runExplorer: async (o) => { calls.explore.push(o); return typeof explorer === "function" ? explorer(o, calls) : explorer; } });
   const { id } = flow.start({ bytes: new Uint8Array([1]), mime: "image/jpeg", profile }); await flow.jobs.get(id).task;
   const go = async () => { flow.confirm(id, { ticket: t }); await flow.jobs.get(id).task; return flow.get(id); };
   return { flow, id, calls, go, job: await go() };
@@ -32,13 +32,13 @@ async function run({ memory, explorer, skyvern = [], over = {}, env = {}, t = ti
 const learned = (extra = {}) => ({ output: ready, route: { steps, notes: "El folio está abajo.", entryUrl: null, captcha: false, ...extra }, usage: { turns: 5, usd: 0.2 } });
 const file = () => join(mkdtempSync(join(tmpdir(), "mem-")), "m.jsonl");
 
-test("primer ticket: explora; segundo ticket: Skyvern sigue el camino, y sobrevive a un reinicio", async () => {
+test("primer ticket: explora; segundo ticket: Browser Use sigue el camino, y sobrevive a un reinicio", async () => {
   const path = file(), a = await run({ memory: new Memory(fileBackend(path), []), explorer: learned() });
   assert.equal(a.calls.explore.length, 1); assert.equal(a.calls.tasks.length, 0); assert.equal(a.calls.presses, 1); assert.equal(a.job.state, "pendiente_verificacion"); assert.equal(a.job.explorer.usd, 0.2);
   assert.doesNotMatch(readFileSync(path, "utf8"), PRIVATE);
   const memory = new Memory(fileBackend(path), []), t = { ...ticket, ticketNumber: "000020206" }, p2 = { ...page, fields: [{ label: "", value: "XAXX010101000" }, { label: "", value: "20206" }] };
-  const b = await run({ memory, t, skyvern: [{ status: "completed", output: { ...ready, campos: [] } }], over: { readPage: async () => p2, pressFinal: async () => ({ pressed: true, before: "", after: "Su factura ha sido enviada", dialogs: [] }) } });
-  assert.equal(b.calls.explore.length, 0); assert.match(b.calls.tasks[0].prompt, /ya produjo 1 factura[^]*En «Ticket» va ticketNumber \(sin ceros a la izquierda\)[^]*Pulsar «Buscar»[^]*NO debes pulsar: «Facturar»/);
+  const b = await run({ memory, t, agent: [{ status: "completed", output: { ...ready, campos: [] } }], over: { readPage: async () => p2, pressFinal: async () => ({ pressed: true, before: "", after: "Su factura ha sido enviada", dialogs: [] }) } });
+  assert.equal(b.calls.explore.length, 0); assert.match(b.calls.tasks[0].task, /ya produjo 1 factura[^]*En «Ticket» va ticketNumber \(sin ceros a la izquierda\)[^]*Pulsar «Buscar»[^]*NO debes pulsar: «Facturar»/);
   const [p] = memory.view().portals; assert.deepEqual([p.status, p.ok, p.fail], ["confiable", 2, 0]); assert.equal(memory.view().attempts.length, 2);
   // Tras el reinicio también reconoce el ticket que ya se solicitó.
   await assert.rejects(run({ memory: new Memory(fileBackend(path), []), explorer: learned() }), /ya tuvo un intento de envío/);
@@ -50,38 +50,38 @@ test("si no se puede guardar el registro contra duplicados, no se solicita la fa
   const down = new Memory({ all: async () => { throw new Error("caída"); }, put: async () => {} }, []); await assert.rejects(run({ memory: down, explorer: learned() }), /no corresponde/);
 });
 
-test("Skyvern se atora: el explorador lo rescata una vez y el siguiente ticket se explora desde el inicio", async () => {
+test("Browser Use se atora: el explorador lo rescata una vez y el siguiente ticket se explora desde el inicio", async () => {
   const memory = new Memory(null, []); await memory.learnRoute(ticket.portalUrl, "Tienda Demo", { steps }); await memory.succeed(ticket.portalUrl, "Tienda Demo");
   const stuck = { status: "completed", output: { estado: "necesita_persona", mensaje: "No encuentro el botón para el ticket 000010105" } };
-  const a = await run({ memory, skyvern: [stuck], explorer: learned() });
+  const a = await run({ memory, agent: [stuck], explorer: learned() });
   assert.equal(a.calls.explore[0].resume, true); assert.equal(a.calls.presses, 1); assert.equal(a.calls.tasks.length, 1);
   const [p] = memory.view().portals; assert.equal(p.status, "revisar"); assert.equal(p.steps.length, 2); assert.doesNotMatch(JSON.stringify(memory.view()), PRIVATE);
   const b = await run({ memory, explorer: learned(), t: { ...ticket, purchaseDate: "2026-12-03" } }); assert.equal(b.calls.explore.length, 1); assert.equal(b.calls.explore[0].resume, false); assert.equal(memory.view().portals[0].status, "confiable");
   // Un CAPTCHA lo resuelve la persona: no se explora ni cuenta como falla del camino.
-  const c = await run({ memory, t: { ...ticket, purchaseDate: "2026-12-04" }, skyvern: [{ status: "completed", output: { estado: "necesita_persona", mensaje: "No pude resolver el CAPTCHA" } }] });
+  const c = await run({ memory, t: { ...ticket, purchaseDate: "2026-12-04" }, agent: [{ status: "completed", output: { estado: "necesita_persona", mensaje: "No pude resolver el CAPTCHA" } }] });
   assert.equal(c.calls.explore.length, 0); assert.equal(c.job.state, "necesita_persona"); assert.equal(memory.view().portals[0].fail, 1);
   // Si la página ya parece facturada, nadie más la toca.
-  const d = await run({ memory, t: { ...ticket, purchaseDate: "2026-12-05" }, skyvern: [stuck], over: { readPage: async () => ({ ...page, text: "Factura generada con éxito" }) } }); assert.equal(d.calls.explore.length, 0); assert.equal(d.calls.presses, 0);
+  const d = await run({ memory, t: { ...ticket, purchaseDate: "2026-12-05" }, agent: [stuck], over: { readPage: async () => ({ ...page, text: "Factura generada con éxito" }) } }); assert.equal(d.calls.explore.length, 0); assert.equal(d.calls.presses, 0);
 });
 
-test("si el explorador falla o está apagado, Skyvern continúa como antes", async () => {
+test("si el explorador falla o está apagado, Browser Use continúa como antes", async () => {
   const sky = [{ status: "completed", output: ready }];
-  const a = await run({ memory: new Memory(null, []), skyvern: sky, explorer: () => { throw new Error("sin saldo"); } }); assert.equal(a.calls.tasks.length, 1); assert.equal(a.calls.presses, 1);
-  const b = await run({ memory: new Memory(null, []), skyvern: sky, env: { EXPLORER: "off" } }); assert.equal(b.calls.explore.length, 0); assert.equal(b.calls.presses, 1);
+  const a = await run({ memory: new Memory(null, []), agent: sky, explorer: () => { throw new Error("sin saldo"); } }); assert.equal(a.calls.tasks.length, 1); assert.equal(a.calls.presses, 1);
+  const b = await run({ memory: new Memory(null, []), agent: sky, env: { EXPLORER: "off" } }); assert.equal(b.calls.explore.length, 0); assert.equal(b.calls.presses, 1);
 });
 
 test("liga y conexión: usa lo aprendido solo en la misma dirección y solo tras una factura confirmada", async () => {
   const memory = new Memory(null, []), entry = "https://portal.example.invalid/tienda/", nav = learned({ entryUrl: entry });
   const bad = await run({ memory, explorer: nav, over: { pressFinal: async () => ({ pressed: true, before: "", after: "", dialogs: [] }) } }); assert.equal(bad.job.submission.result, "sin_confirmacion"); assert.equal(memory.find(ticket.portalUrl).portal.entryUrl, null);
   const ok = await run({ memory, explorer: nav, t: { ...ticket, purchaseDate: "2026-12-03" } }); assert.equal(ok.calls.explore[0].startUrl, ticket.portalUrl); assert.equal(memory.find(ticket.portalUrl).portal.entryUrl, entry);
-  const c = await run({ memory, skyvern: [{ status: "completed", output: ready }], t: { ...ticket, purchaseDate: "2026-12-04" } }); assert.equal(c.calls.tasks[0].url, entry); assert.equal(c.job.ticket.portalUrl, ticket.portalUrl);
-  const d = await run({ memory, skyvern: [{ status: "completed", output: ready }], t: { ...ticket, portalUrl: ticket.portalUrl + "?t=1", purchaseDate: "2026-12-05" } }); assert.match(d.calls.tasks[0].url, /\?t=1/);
+  const c = await run({ memory, agent: [{ status: "completed", output: ready }], t: { ...ticket, purchaseDate: "2026-12-04" } }); assert.ok(c.calls.tasks[0].task.startsWith(`Abre ${entry} `)); assert.equal(c.job.ticket.portalUrl, ticket.portalUrl);
+  const d = await run({ memory, agent: [{ status: "completed", output: ready }], t: { ...ticket, portalUrl: ticket.portalUrl + "?t=1", purchaseDate: "2026-12-05" } }); assert.match(d.calls.tasks[0].task, /^Abre \S+\?t=1 /);
   // Otro comercio del mismo sistema: orienta, pero no cambia la liga y se explora.
   const e = await run({ memory, explorer: learned(), t: { ...ticket, portalUrl: "https://facturas.example.invalid/otro", purchaseDate: "2026-12-07" } }); assert.equal(e.calls.explore[0].startUrl, "https://facturas.example.invalid/otro"); assert.match(e.calls.explore[0].guide, /OTRO comercio/);
   // El proxy falla: cambia de conexión y la próxima vez empieza con la que sirvió.
   const m2 = new Memory(null, []); let n = 0; const f = await run({ memory: m2, explorer: () => n++ ? learned() : { output: { estado: "necesita_persona", mensaje: "no abrió: net::ERR_SOCKS_CONNECTION_FAILED", campos: [] }, route: { steps: [] }, usage: { turns: 0, usd: 0 }, failed: "conexion" } });
-  assert.deepEqual(f.calls.sessions, ["RESIDENTIAL_MX", "NONE"]); assert.equal(f.calls.presses, 1);
-  const g = await run({ memory: m2, skyvern: [{ status: "completed", output: ready }], t: { ...ticket, purchaseDate: "2026-12-06" } }); assert.deepEqual(g.calls.sessions, ["NONE"]);
+  assert.deepEqual(f.calls.sessions, ["mx", null]); assert.equal(f.calls.presses, 1);
+  const g = await run({ memory: m2, agent: [{ status: "completed", output: ready }], t: { ...ticket, purchaseDate: "2026-12-06" } }); assert.deepEqual(g.calls.sessions, [null]);
 });
 
 test("las notas iniciales corrigen la liga de portales ya comprobados", async () => {
@@ -91,8 +91,43 @@ test("las notas iniciales corrigen la liga de portales ya comprobados", async ()
   assert.equal(aliasOf("HTTPS://www.X.example.invalid:8080/A;jsessionid=9/?q=1"), "x.example.invalid:8080/a"); assert.equal(aliasOf("nada"), "");
 });
 
+/** Dos tablas simuladas: la propia y la de la App 3, donde nunca se debe escribir. */
+function fakePool(old = null) {
+  const rows = new Map(), pool = { query: async (sql, v) => {
+    if (/to_regclass/.test(sql)) return { rows: [{ t: old ? "facturate_memoria" : null }] };
+    if (/^insert/.test(sql)) { assert.match(sql, /into facturate_memoria_app4 /); rows.set(v[0] + v[1], { kind: v[0], id: v[1], data: JSON.parse(v[2]) }); return { rows: [] }; }
+    if (/^create/.test(sql)) { assert.match(sql, /facturate_memoria_app4 /); return { rows: [] }; }
+    if (/from facturate_memoria where/.test(sql)) return { rows: old.filter(r => v ? r.kind === "envio" && r.id === v[0] : r.kind !== "intento") };
+    assert.match(sql, /from facturate_memoria_app4 /); return { rows: [...rows.values()] };
+  } }; return { rows, pool };
+}
+test("hereda de la App 3 los caminos y los tickets ya solicitados, no su historial, y nunca escribe en su tabla", async () => {
+  const src = new Memory(null, []); await src.learnRoute(ticket.portalUrl, "Demo", { steps }); await src.succeed(ticket.portalUrl, "Demo"); const p = src.find(ticket.portalUrl).portal;
+  const old = [{ kind: "portal", id: p.id, data: p }, { kind: "envio", id: "k3", data: {} }, { kind: "envio", id: "libre", data: { released: true } }, { kind: "intento", id: "a", data: { at: "x" } }];
+  const { pool } = fakePool(old), a = new Memory(postgresBackend(pool), []); await a.load();
+  assert.equal(a.view().portals[0].origin, "App 3"); assert.equal(a.view().attempts.length, 0); assert.deepEqual([...a.locks], ["k3"]);
+  await a.fail(ticket.portalUrl, "Demo", "x"); const b = new Memory(postgresBackend(pool), []); await b.load(); assert.equal(b.view().portals[0].fail, 1); assert.equal(old[0].data.fail, 0);
+  // La App 3 solicita el ticket con esta app ya abierta: se detecta antes de abrir el navegador.
+  const t = { ...ticket, purchaseDate: "2026-12-11" }; old.push({ kind: "envio", id: ticketKey(t), data: {} }); const c = await run({ memory: b, t, agent: [{ status: "completed", output: ready }] });
+  assert.equal(c.job.state, "no_solicitada"); assert.match(c.job.events.at(-1).message, /App 3/); assert.equal(c.calls.sessions.length, 0); assert.equal(c.calls.presses, 0);
+});
+
+test("CAPTCHA que no se resuelve solo: pasa al agente en otro navegador, sin arrastrar lo comprobado en el primero", async () => {
+  const explorer = async (o) => { await o.onCaptcha(); return { ...learned(), output: { estado: "necesita_persona", mensaje: "CAPTCHA", campos } }; };
+  const a = await run({ memory: new Memory(null, []), explorer, agent: [{ status: "completed", output: ready }] });
+  assert.equal(a.calls.tasks.length, 1); assert.equal(a.calls.tasks[0].sessionId, null); assert.match(a.calls.tasks[0].task, /Recorrido parcial[^]*Pulsar «Buscar»/); assert.deepEqual(a.calls.stopped, ["suelto1", "del_agente"]); assert.equal(a.calls.presses, 1);
+  const blank = { fields: [], text: "Facturar", urls: page.urls }, b = await run({ memory: new Memory(null, []), explorer, agent: [{ status: "completed", output: ready }], over: { readPage: async () => blank, pressFinal: async (_, o) => ({ pressed: false, problem: o.check(blank) || "aprobó sin pruebas" }) } });
+  assert.equal(b.job.state, "no_solicitada"); assert.match(b.job.submission.message, /RFC/);
+});
+
+test("costo y tiempo quedan en el historial para comparar", async () => {
+  const memory = new Memory(null, []), a = await run({ memory, explorer: learned(), over: { cost: async (used) => { assert.deepEqual(used, { sessions: [], browsers: ["suelto1"] }); return 0.0123; } } }); await new Promise(r => setTimeout(r, 5));
+  const [i] = memory.view().attempts; assert.equal(i.agentUsd, 0.0123); assert.equal(i.explorerUsd, 0.2); assert.ok(i.seconds >= 0);
+  a.flow.jobs.get(a.id).authorizedAt = "2026-01-01T00:00:00Z"; a.flow.verify(a.id, { arrived: true }); assert.ok(memory.view().attempts[0].seconds < 60);
+});
+
 test("Postgres: guarda y recupera con la misma tabla", async () => {
-  const rows = new Map(), pool = { query: async (sql, v) => { if (/^insert/.test(sql)) rows.set(v[0] + v[1], { kind: v[0], id: v[1], data: JSON.parse(v[2]) }); return { rows: [...rows.values()] }; } };
+  const { rows, pool } = fakePool();
   const a = new Memory(postgresBackend(pool), []); await a.load(); await a.lock("k"); await a.fail(ticket.portalUrl, "Demo", "x"); const b = new Memory(postgresBackend(pool), []); await b.load();
   assert.ok(b.locks.has("k") && b.permanent); assert.equal(b.view().portals[0].fail, 1);
 });
@@ -112,13 +147,13 @@ test("avisos: cierra los que solo informan; no acepta los que preguntan o emiten
   assert.ok(b("Importante: ¿Desea generar la factura?")); assert.ok(b("Aviso: conserve su factura", "facturar"));
 });
 
-test("pantalla final sin RFC ni ticket: solicita si el código los leyó antes; si solo lo dice Skyvern, no", async () => {
+test("pantalla final sin RFC ni ticket: solicita si el código los leyó antes; si solo lo dice Browser Use, no", async () => {
   const last = { fields: [{ label: "Correo", value: profile.email }], text: "Facturar", urls: page.urls }, over = { readPage: async () => last, pressFinal: async (_, o) => { const problem = o.check(last); return problem ? { pressed: false, problem } : { pressed: true, before: "", after: "FACTURA ENVIADA, CONSERVE SU TICKET", dialogs: [] }; } };
   const a = await run({ memory: new Memory(null, []), explorer: learned(), over }); assert.equal(a.job.submission.result, "confirmado_por_portal"); assert.equal(a.job.check.rows.find(r => r.key === "rfc").status, "pantalla_anterior");
   const memory = new Memory(null, []), sky = [{ status: "completed", output: ready }];
-  const b = await run({ memory, skyvern: sky, env: { EXPLORER: "off" }, over }); assert.equal(b.job.state, "no_solicitada"); assert.match(b.job.submission.message, /RFC/);
-  // El código vio los datos mientras Skyvern llenaba la primera pantalla.
-  let n = 0; const c = await run({ memory: new Memory(null, []), skyvern: sky, env: { EXPLORER: "off" }, over: { ...over, readPage: async () => n++ ? last : page } }); assert.equal(c.job.submission.result, "confirmado_por_portal");
+  const b = await run({ memory, agent: sky, env: { EXPLORER: "off" }, over }); assert.equal(b.job.state, "no_solicitada"); assert.match(b.job.submission.message, /RFC/);
+  // El código vio los datos mientras Browser Use llenaba la primera pantalla.
+  let n = 0; const c = await run({ memory: new Memory(null, []), agent: sky, env: { EXPLORER: "off" }, over: { ...over, readPage: async () => n++ ? last : page } }); assert.equal(c.job.submission.result, "confirmado_por_portal");
   // Si la pantalla final muestra otro RFC o el dato recortado, se detiene.
   const cut = { ...last, fields: [{ label: "RFC", value: "XAXX01010" }] }; const d = await run({ memory: new Memory(null, []), explorer: learned(), over: { ...over, readPage: async () => cut } }); assert.equal(d.job.state, "necesita_persona");
 });

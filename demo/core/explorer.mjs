@@ -1,6 +1,6 @@
-// Factúrate · App 3 · agente explorador.
+// Factúrate · App 4 · agente explorador.
 // La primera vez que aparece un portal, un modelo más capaz lo recorre con el ticket real, llena la solicitud
-// y se detiene antes del botón final. El recorrido queda escrito para que Skyvern lo siga después.
+// y se detiene antes del botón final. El recorrido queda escrito para que Browser Use lo siga después.
 // La IA decide QUÉ dato va en QUÉ campo; el código escribe el valor, lo relee y bloquea los botones que facturan.
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -54,7 +54,7 @@ export function toolsFor(keys) {
     tool("pulsar", "Pulsa un botón, enlace, casilla u opción. Los botones que emiten la factura están bloqueados.", { elemento: el }, ["elemento"]),
     tool("ir", "Abre una dirección que hayas visto como enlace en estas páginas.", { url: { type: "string" } }, ["url"]),
     tool("mirar", "Vuelve a leer la página. Con captura=true también la ves como imagen.", { captura: { type: "boolean" }, segundos: { type: "integer", description: "Espera antes de mirar, de 0 a 10" } }, []),
-    tool("pedir_captcha", "Pide a otro agente que resuelva el CAPTCHA visible. Úsalo justo antes de avanzar, con lo demás ya lleno.", {}, []),
+    tool("pedir_captcha", "Pide que se resuelva el CAPTCHA visible. Úsalo justo antes de avanzar, con lo demás ya lleno.", {}, []),
     tool("terminar", "Termina el recorrido.", { estado: { type: "string", enum: ["listo_para_enviar", "necesita_persona", "falta_dato", "datos_distintos", "rechazado", "ya_facturado", "ya_se_envio"] }, mensaje: { type: "string", description: "Qué pasó, en una frase. Incluye el texto exacto del portal si rechazó algo." }, boton_final: { type: "string", description: "Texto exacto del botón final que falta pulsar" }, notas: { type: "string", description: "Consejos para quien repita este portal con OTRO ticket: cómo llegar, qué engaña, plazos y reglas. Sin datos de este ticket ni del cliente." } }, ["estado", "mensaje"]),
   ];
 }
@@ -84,7 +84,7 @@ const site = (url) => { try { const h = new URL(url).hostname.split("."); return
 /**
  * `helpers`: { sameValue, dateKey, safePortalUrl, labels, scrub } vienen del flujo para comparar igual en todas partes.
  * `onCaptcha()` responde { ok, message }. `resume` continúa en la página abierta.
- * Devuelve { output, route, usage, failed }: `output` tiene la misma forma que la respuesta de Skyvern.
+ * Devuelve { output, route, usage, failed }: `output` tiene la misma forma que la respuesta de Browser Use.
  */
 export async function explore({ client, model = "claude-opus-5-6", effort = "medium", driver, ticket, profile, startUrl, resume = false, note = "", guide = "", maxTurns = 45, maxUsd = 1.5, cancelled = () => false, onEvent = () => {}, onCaptcha, helpers }) {
   const { sameValue, dateKey, safePortalUrl, labels, scrub } = helpers, data = { ...ticket, ...profile };
@@ -150,7 +150,7 @@ export async function explore({ client, model = "claude-opus-5-6", effort = "med
     async mirar({ segundos = 0 }) { await new Promise(r => setTimeout(r, Math.min(Math.max(Number(segundos) || 0, 0), 10) * 1000)); return "Página actual:"; },
     async pedir_captcha() {
       captcha = true; if (++captchas > 3) return "Ya se intentó tres veces. Termina con necesita_persona.";
-      onEvent("Hay un CAPTCHA: se lo paso a Skyvern."); const r = await onCaptcha(); if (r.ok) addStep({ accion: "captcha" });
+      onEvent("Hay un CAPTCHA: espero a que Browser Use lo resuelva."); const r = await onCaptcha(); if (r.ok) addStep({ accion: "captcha" });
       return r.ok ? "CAPTCHA resuelto. Avanza ya, porque caduca pronto." : `No se pudo resolver (${r.message}). Termina con necesita_persona y di que hace falta resolver el CAPTCHA.`;
     },
   };

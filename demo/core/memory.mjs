@@ -1,4 +1,4 @@
-// Factúrate · App 3 · memoria por comercio.
+// Factúrate · App 4 · memoria por comercio.
 // Guarda cómo se factura en cada portal, qué pasó en cada intento y qué tickets ya se solicitaron.
 // Nunca guarda datos del cliente ni del ticket: los pasos dicen QUÉ dato va en cada campo, no su valor.
 // Con DATABASE_URL usa Postgres (permanente). Sin ella usa un archivo, que en Render se borra al reiniciar.
@@ -23,11 +23,18 @@ export function fileBackend(path) {
       return [...m.values()]; },
     async put(kind, id, data) { await mkdir(dirname(path), { recursive: true }); await appendFile(path, JSON.stringify({ kind, id, data }) + "\n"); } };
 }
-export function postgresBackend(pool) {
-  let ready; const init = () => ready ||= pool.query("create table if not exists facturate_memoria (kind text not null, id text not null, data jsonb not null, updated_at timestamptz not null default now(), primary key (kind, id))").catch(e => { ready = null; throw e; });
+/** `from`: tabla de la App 3, que se lee pero nunca se cambia. De ahí salen los caminos ya aprendidos y los tickets ya solicitados; el historial es de cada app. */
+export function postgresBackend(pool, { table = "facturate_memoria_app4", from = "facturate_memoria" } = {}) {
+  let ready; const init = () => ready ||= pool.query("create table if not exists " + table + " (kind text not null, id text not null, data jsonb not null, updated_at timestamptz not null default now(), primary key (kind, id))").catch(e => { ready = null; throw e; });
+  const shared = async () => Boolean((await pool.query("select to_regclass($1) as t", [from])).rows[0]?.t);
   return { permanent: true,
-    async all() { await init(); return (await pool.query("select kind, id, data from facturate_memoria order by updated_at")).rows; },
-    async put(kind, id, data) { await init(); await pool.query("insert into facturate_memoria (kind, id, data) values ($1, $2, $3) on conflict (kind, id) do update set data = excluded.data, updated_at = now()", [kind, id, JSON.stringify(data)]); } };
+    // Al leer gana el último: lo propio va después de lo heredado.
+    async all() {
+      await init(); const old = await shared() ? (await pool.query("select kind, id, data from " + from + " where kind in ('portal', 'envio') order by updated_at")).rows : [];
+      return [...old.map(r => r.kind === "portal" ? { ...r, data: { ...r.data, origin: "App 3" } } : r), ...(await pool.query("select kind, id, data from " + table + " order by updated_at")).rows];
+    },
+    async lockedElsewhere(key) { return await shared() && (await pool.query("select data from " + from + " where kind = 'envio' and id = $1", [key])).rows.some(r => !r.data?.released); },
+    async put(kind, id, data) { await init(); await pool.query("insert into " + table + " (kind, id, data) values ($1, $2, $3) on conflict (kind, id) do update set data = excluded.data, updated_at = now()", [kind, id, JSON.stringify(data)]); } };
 }
 export async function openMemory({ env = {}, file }) {
   if (!env.DATABASE_URL) return new Memory(file ? fileBackend(file) : null);
@@ -44,13 +51,16 @@ export class Memory {
   load() {
     return this._loading ||= (async () => {
       for (const r of await this.backend?.all() || []) {
-        if (r.kind === "portal") this.portals.set(r.id, r.data); else if (r.kind === "envio") { if (!r.data?.released) this.locks.add(r.id); } else if (r.kind === "intento") this.attempts.set(r.id, r.data);
+        if (r.kind === "portal") this.portals.set(r.id, r.data); else if (r.kind === "envio") { r.data?.released ? this.locks.delete(r.id) : this.locks.add(r.id); } else if (r.kind === "intento") this.attempts.set(r.id, r.data);
       }
       for (const s of this.seeds) if (!this.portals.has(s.id)) this.portals.set(s.id, blank(s));
     })().catch(e => { this._loading = null; throw e; });
   }
   /** Se guarda ANTES de solicitar. Si no se puede guardar, lanza el error y no se solicita nada. */
   async lock(key) { this.locks.add(key); await this.backend?.put("envio", key, { at: now() }); }
+
+  /** ¿La otra app ya solicitó este ticket? Se pregunta en el momento, no al arrancar. */
+  async lockedElsewhere(key) { return Boolean(await this.backend?.lockedElsewhere?.(key)); }
 
   /** Solo cuando es seguro que no se pulsó el botón final. Si no se puede guardar, el ticket sigue apartado. */
   async release(key) { await this.backend?.put("envio", key, { at: now(), released: true }); this.locks.delete(key); }
@@ -88,7 +98,7 @@ export class Memory {
   }
   view() {
     return { permanent: this.permanent,
-      portals: [...this.portals.values()].sort((a, b) => String(b.updatedAt || "").localeCompare(a.updatedAt || "")).map(({ id, name, status, ok, fail, connection, captcha, steps, notes, finalButton, lessons, updatedAt }) => ({ id, name, status, ok, fail, connection, captcha, steps: steps.map(stepText), notes, finalButton, lessons, updatedAt })),
+      portals: [...this.portals.values()].sort((a, b) => String(b.updatedAt || "").localeCompare(a.updatedAt || "")).map(({ id, name, status, ok, fail, origin, connection, captcha, steps, notes, finalButton, lessons, updatedAt }) => ({ id, name, status, ok, fail, origin: origin || null, connection, captcha, steps: steps.map(stepText), notes, finalButton, lessons, updatedAt })),
       attempts: [...this.attempts.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50) };
   }
 }

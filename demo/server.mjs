@@ -1,4 +1,4 @@
-// Factúrate · App 3 (Skyvern) · servidor Node http.
+// Factúrate · App 4 (Browser Use) · servidor Node http.
 // Las claves viven SOLO en variables de entorno del servidor. Browserless no participa.
 // Ejecutar: npm start  → http://127.0.0.1:4321/live
 import http from "node:http";
@@ -6,14 +6,14 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { SkyvernFlow } from "./core/skyvern-flow.mjs";
+import { BrowserUseFlow } from "./core/browser-use-flow.mjs";
 import { openMemory } from "./core/memory.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sha = (s) => createHash("sha256").update(String(s)).digest();
 
 export function createApp({ env = process.env, flow, memory } = {}) {
-  flow ||= new SkyvernFlow({ env, memory, ledgerFile: join(here, "..", "runs", "envios.jsonl") });
+  flow ||= new BrowserUseFlow({ env, memory, ledgerFile: join(here, "..", "runs", "envios.jsonl") });
 
   /** Con APP_PASSWORD se pide contraseña. Sin ella, solo responde a este mismo equipo. */
   function denied(req) {
@@ -53,12 +53,13 @@ export function createApp({ env = process.env, flow, memory } = {}) {
     const no = denied(req);
     if (no) { res.writeHead(no.status, { "content-type": "text/plain; charset=utf-8", ...(no.status === 401 ? { "www-authenticate": 'Basic realm="Facturate", charset="UTF-8"' } : {}) }); return res.end(no.message); }
     try {
-      if (req.method === "POST" && Object.hasOwn(actions, p)) {
+      if (req.method === "POST" && (Object.hasOwn(actions, p) || p === "/api/check")) {
         // Evita que otra página web dispare acciones con la contraseña guardada en el navegador.
         if (!/^application\/json\b/i.test(req.headers["content-type"] || "") || !["same-origin", "none", undefined].includes(req.headers["sec-fetch-site"])) return json(res, { error: "Solicitud no permitida." }, 403);
+        if (p === "/api/check") return json(res, await flow.checkKeys());
         return json(res, { job: await actions[p](await body(req, p === "/api/start" ? 12e6 : 50_000)) });
       }
-      if (req.method === "GET" && p === "/api/state") return json(res, { ready: flow.ready, hasAnthropic: Boolean(env.ANTHROPIC_API_KEY), hasSkyvern: Boolean(env.SKYVERN_API_KEY) });
+      if (req.method === "GET" && p === "/api/state") return json(res, { ready: flow.ready, hasAnthropic: Boolean(env.ANTHROPIC_API_KEY), hasBrowserUse: Boolean(env.BROWSER_USE_API_KEY) });
       if (req.method === "GET" && p === "/api/job") return json(res, { job: flow.get(url.searchParams.get("id")) });
       if (req.method === "GET" && p === "/api/memory") { await flow.memory.load().catch(() => { throw new Error("No pude abrir la memoria (base de datos)."); }); return json(res, flow.memory.view()); }
       if (req.method === "GET" && p === "/api/file") {
@@ -79,5 +80,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const server = createApp({ memory });
   server.on("error", (e) => { console.error(e.code === "EADDRINUSE" ? `El puerto ${port} ya está en uso.` : e.message); process.exit(1); });
   // Sin contraseña ni Render, solo se escucha en este equipo.
-  server.listen(port, process.env.APP_PASSWORD || process.env.RENDER ? "0.0.0.0" : "127.0.0.1", () => console.log(`Factúrate App 3 (Skyvern) en http://127.0.0.1:${port}/live`));
+  server.listen(port, process.env.APP_PASSWORD || process.env.RENDER ? "0.0.0.0" : "127.0.0.1", () => console.log(`Factúrate App 4 (Browser Use) en http://127.0.0.1:${port}/live`));
 }

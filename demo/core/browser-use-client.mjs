@@ -1,91 +1,165 @@
-// Factúrate · App 3 · cliente mínimo de Skyvern Cloud (REST + lectura independiente por CDP).
-// Sin dependencias. La clave vive solo en el servidor y nunca se escribe en mensajes ni registros.
-// Referencia: https://www.skyvern.com/docs (POST /v1/run/tasks, /v1/browser_sessions, GET /v1/runs/{id}).
+// Factúrate · App 4 · cliente mínimo de Browser Use Cloud (API v4 + lectura independiente por CDP).
+// Sin dependencias. La clave vive solo en el servidor. Ni ella ni la dirección CDP (que lleva un token) se escriben en mensajes ni registros.
+// Referencia: https://docs.browser-use.com/llms.txt (POST /runs, GET /runs/{id}/events, POST y PATCH /browsers).
 
 import { inflateRawSync } from "node:zlib";
 import { withCdp, PAGE_LIB } from "./cdp.mjs";
 import { PageDriver } from "./page-driver.mjs";
 
-const BASE = "https://api.skyvern.com";
-export const TERMINAL = new Set(["completed", "failed", "terminated", "timed_out", "canceled"]);
+const BASE = "https://api.browser-use.com/api/v4";
+export const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
-export class SkyvernError extends Error {
-  /** `uncertain`: no sabemos si Skyvern recibió la orden (red caída, tiempo agotado, 5xx). */
+export class BrowserUseError extends Error {
+  /** `uncertain`: no sabemos si Browser Use recibió la orden (red caída, tiempo agotado, 5xx). */
   constructor(message, { status = 0, uncertain = false } = {}) { super(message); this.status = status; this.uncertain = uncertain; }
 }
 
-export class SkyvernClient {
+const browserUseUrl = (u) => { try { const x = new URL(u); return x.protocol === "https:" && /(^|\.)browser-use\.com$/i.test(x.hostname) ? x.href : null; } catch { return null; } };
+
+export class BrowserUseClient {
   constructor({ apiKey, baseUrl = BASE, fetchImpl = globalThis.fetch }) {
-    if (!apiKey) throw new Error("Falta SKYVERN_API_KEY en el servidor.");
-    this.apiKey = apiKey.trim(); this.baseUrl = baseUrl; this.fetch = fetchImpl;
+    if (!apiKey) throw new Error("Falta BROWSER_USE_API_KEY en el servidor.");
+    this.apiKey = apiKey.trim(); this.baseUrl = baseUrl; this.fetch = fetchImpl; this.cdp = new Map();
   }
 
-  /** Una sola petición, SIN reintentos: repetir una orden podría duplicar una factura. */
-  async _req(method, path, body) {
+  /** Una sola petición, SIN reintentos: repetir una orden podría duplicar una factura o dejar dos navegadores cobrando. */
+  async _req(method, path, body, limitMs = 60_000) {
     let r;
     try {
       r = await this.fetch(this.baseUrl + path, {
-        method,
-        headers: { "x-api-key": this.apiKey, ...(body ? { "content-type": "application/json" } : {}) },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(60_000),
+        method, headers: { "X-Browser-Use-API-Key": this.apiKey, ...(body ? { "content-type": "application/json" } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(limitMs),
       });
-    } catch { throw new SkyvernError("No hubo respuesta de Skyvern.", { uncertain: true }); }
+    } catch { throw new BrowserUseError("No hubo respuesta de Browser Use.", { uncertain: true }); }
     const text = await r.text().catch(() => "");
-    if (!r.ok) throw new SkyvernError(explain(r.status), { status: r.status, uncertain: r.status >= 500 });
+    if (!r.ok) throw new BrowserUseError(explain(r.status, text), { status: r.status, uncertain: r.status >= 500 });
     try { return text ? JSON.parse(text) : {}; }
-    catch { throw new SkyvernError("Skyvern respondió algo que no se pudo leer.", { status: r.status, uncertain: true }); }
+    catch { throw new BrowserUseError("Browser Use respondió algo que no se pudo leer.", { status: r.status, uncertain: true }); }
   }
 
-  createSession({ timeoutMinutes = 60, proxyLocation } = {}) {
-    return this._req("POST", "/v1/browser_sessions", {
-      timeout: timeoutMinutes, needs_live_view: true,
-      ...(proxyLocation ? { proxy_location: proxyLocation } : {}),
-    });
+  /** Navegador suelto, sin agente: lo usa el explorador. `proxyCountry` null = sin proxy. */
+  async openBrowser({ timeoutMinutes = 60, proxyCountry = null, record = false, limitMs } = {}) {
+    const b = await this._req("POST", "/browsers", { timeout: timeoutMinutes, proxyCountryCode: proxyCountry, enableRecording: record }, limitMs);
+    if (!b.id) throw new Error("Browser Use no devolvió el navegador.");
+    if (b.cdpUrl) this.cdp.set(b.id, b.cdpUrl);
+    return { id: b.id, liveUrl: browserUseUrl(b.liveUrl) };
   }
-  getSession(id) { return this._req("GET", `/v1/browser_sessions/${encodeURIComponent(id)}`); }
-  closeSession(id) { return this._req("POST", `/v1/browser_sessions/${encodeURIComponent(id)}/close`); }
+  /** Cerrar la conexión no basta: el navegador cobra hasta que la API lo detiene. */
+  async stopBrowser(id) {
+    const b = await this._req("PATCH", `/browsers/${encodeURIComponent(id)}`, { action: "stop" }, 15_000); this.cdp.delete(id);
+    if (b.status !== "stopped") throw new BrowserUseError("Browser Use no confirmó que el navegador se detuvo.", { uncertain: true });
+  }
 
-  runTask({ prompt, url, sessionId, schema, title, maxSteps, engine }) {
-    return this._req("POST", "/v1/run/tasks", {
-      prompt, engine, title, browser_session_id: sessionId, data_extraction_schema: schema, max_steps: maxSteps,
-      ...(url ? { url } : {}),
-    });
+  /** Tarea para el agente. Con `sessionId` continúa en el mismo navegador y la misma página. */
+  async startRun({ task, schema, sessionId = null, model, maxUsd, keepAlive, proxyCountry = null, record = false }) {
+    const r = await this._req("POST", "/runs", { task, outputSchema: schema, ...(sessionId ? { sessionId } : { model, maxCostUsd: maxUsd, keepAlive, browserSettings: { proxyCountryCode: proxyCountry, record } }) });
+    if (!r.id || !r.sessionId) throw new Error("Browser Use no devolvió el identificador de la tarea.");
+    return { id: r.id, sessionId: r.sessionId, status: r.status };
   }
-  getRun(id) { return this._req("GET", `/v1/runs/${encodeURIComponent(id)}`); }
-  cancelRun(id) { return this._req("POST", `/v1/runs/${encodeURIComponent(id)}/cancel`); }
+  async getRun(id) {
+    const path = `/runs/${encodeURIComponent(id)}`, { status } = await this._req("GET", path + "/status");
+    if (!TERMINAL.has(status)) return { status };
+    const r = await this._req("GET", path);
+    return { status: r.status, output: r.output, failure_reason: r.error || "", steps: r.stepCount ?? null };
+  }
+  /** Navegador de una tarea: solo se conoce por sus eventos. */
+  async runBrowser(id) {
+    const { events = [] } = await this._req("GET", `/runs/${encodeURIComponent(id)}/events?include_output=false`);
+    const e = events.filter(e => ["browser.ready", "browser.reattached"].includes(e.type) && e.data?.browser_session_id).at(-1);
+    return e ? { id: e.data.browser_session_id, liveUrl: browserUseUrl(e.data.live_view_url) } : null;
+  }
+  cancelRun(id) { return this._req("POST", `/runs/${encodeURIComponent(id)}/cancel`); }
+
+  /** Costo registrado en dólares: tareas del agente (modelo, navegador y proxy) más navegadores sueltos. */
+  async cost({ sessions = [], browsers = [] }) {
+    let usd = 0;
+    for (const id of sessions) usd += Number((await this._req("GET", `/sessions/${encodeURIComponent(id)}/cost`)).totalCostUsd) || 0;
+    for (const id of browsers) { const b = await this._req("GET", `/browsers/${encodeURIComponent(id)}`); usd += (Number(b.browserCost) || 0) + (Number(b.proxyCost) || 0); }
+    return usd;
+  }
 
   /**
    * Lee lo que el navegador REALMENTE contiene, sin preguntarle al agente.
    * Devuelve { fields:[{label,value}], text, urls }. Solo lectura: no escribe ni hace clic.
    */
-  async readPage(sessionId) { return readPageOverCdp(await this._address(sessionId), { "x-api-key": this.apiKey }); }
+  async readPage(id) { return readPageOverCdp(await this._address(id), {}); }
 
   /** Pulsa UNA vez el botón final en la página ya abierta. Ver pressFinalOverCdp. */
-  async pressFinal(sessionId, opts) { return pressFinalOverCdp(await this._address(sessionId), { "x-api-key": this.apiKey }, opts); }
+  async pressFinal(id, opts) { return pressFinalOverCdp(await this._address(id), {}, opts); }
 
   /** Descarga el XML y el PDF que el portal ya ofrece. Ver downloadOverCdp. */
-  async downloadInvoice(sessionId, opts) { return downloadOverCdp(await this._address(sessionId), { "x-api-key": this.apiKey }, opts); }
+  async downloadInvoice(id, opts) { return downloadOverCdp(await this._address(id), {}, opts); }
 
   /** Controles de página para el agente explorador. Ver page-driver.mjs. */
-  driver(sessionId) { return new PageDriver(() => this._address(sessionId), { "x-api-key": this.apiKey }); }
+  driver(id) { return new PageDriver(() => this._address(id), {}); }
 
-  async _address(sessionId) {
-    const s = await this.getSession(sessionId);
-    const u = new URL(s.browser_address || "invalid:");
-    // La clave viaja en el encabezado: solo se entrega a un host de Skyvern por conexión cifrada.
-    if (u.protocol !== "wss:" || !/(^|\.)skyvern\.com$/i.test(u.hostname)) throw new Error("Dirección de navegador no válida.");
-    return u.href;
+  /** Browser Use intenta resolver los CAPTCHA por su cuenta. Aquí solo se espera a que termine. */
+  async waitCaptcha(id, opts) { return waitCaptchaOverCdp(await this._address(id), {}, opts); }
+
+  /** Prueba de la conexión, sin datos ni tickets: abre example.com y detiene el navegador. */
+  async selfCheck() {
+    let b, title = "", problem = "", stopped = false;
+    try { b = await this.openBrowser({ timeoutMinutes: 5, limitMs: 15_000 }); }
+    catch (e) {
+      if (!e.uncertain) throw e;
+      // Pudo abrirse sin avisar. No se abre otro ni se detiene ninguno: se dice cuáles están abiertos.
+      const open = (await this._req("GET", "/browsers", null, 15_000).catch(() => null))?.items?.filter(x => x.status === "active").map(x => `${x.id} (${x.startedAt})`);
+      throw new Error(`${e.message} No sé si el navegador se abrió. ${open ? `Abiertos ahora: ${open.join(", ") || "ninguno"}.` : "Revísalo en su panel."}`);
+    }
+    try {
+      const d = this.driver(b.id), r = await d.goto("https://example.com/"); if (r.error) throw new Error("La página de prueba no abrió: " + r.error);
+      for (let i = 0; i < 5 && title !== "Example Domain"; i++) { if (i) await new Promise(r => setTimeout(r, 1000)); title = (await this.readPage(b.id)).text.trim().split("\n")[0]; }
+    } catch (e) { problem = e.message; }
+    for (let i = 0; i < 3 && !stopped; i++) try { await this.stopBrowser(b.id); stopped = true; } catch (e) { if (e.status === 403) break; }
+    if (!problem && title !== "Example Domain") problem = "La página de prueba no mostró lo esperado.";
+    return { ok: !problem && stopped, title, stopped, problem: problem || (stopped ? "" : `No pude confirmar que el navegador ${b.id} se detuvo. Deténlo en el panel de Browser Use.`) };
+  }
+
+  async _address(id) {
+    if (!this.cdp.has(id)) {
+      const b = await this._req("GET", `/browsers/${encodeURIComponent(id)}`);
+      if (b.status === "stopped") throw new Error("El navegador ya se cerró.");
+      if (!b.cdpUrl) throw new Error("Browser Use no dio acceso al navegador. La clave debe ser de acceso completo, no restringida.");
+      this.cdp.set(id, b.cdpUrl);
+    }
+    const url = browserUseUrl(this.cdp.get(id).replace(/^wss:/, "https:"));
+    if (!url) throw new Error("Dirección de navegador no válida.");
+    return url.replace(/^https:/, "wss:");
   }
 }
 
-function explain(status) {
-  if (status === 401 || status === 403) return `Skyvern rechazó la clave o el permiso (${status}). Revisa SKYVERN_API_KEY y tu plan.`;
-  if (status === 402) return "La cuenta de Skyvern no tiene créditos o le falta activar la prueba (402).";
-  if (status === 410) return "La sesión del navegador ya terminó (410).";
-  if (status === 429) return "Skyvern está recibiendo demasiadas solicitudes (429). Espera un momento.";
-  if (status === 400 || status === 422) return `Skyvern no aceptó la configuración (${status}). Si es por la salida de México, prueba SKYVERN_PROXY_LOCATION=none.`;
-  return `Skyvern respondió con error ${status}.`;
+function explain(status, text = "") {
+  let detail = ""; try { const d = JSON.parse(text).detail; detail = typeof d === "string" ? d : Array.isArray(d) ? d.map(x => `${(x.loc || []).at(-1)}: ${x.msg}`).join("; ") : d?.message || ""; } catch { /* sin detalle */ }
+  detail = detail ? ` Detalle: ${detail.slice(0, 200)}` : "";
+  if (status === 401) return "Browser Use rechazó la clave (401). Revisa BROWSER_USE_API_KEY.";
+  if (status === 403) return `Browser Use no dio permiso (403). Usa una clave de acceso completo y revisa que tu plan incluya el modelo elegido.${detail}`;
+  if (status === 402) return `La cuenta de Browser Use no tiene saldo o llegó a su límite de gasto (402).${detail}`;
+  if (status === 404) return "Browser Use ya no encuentra ese navegador o tarea (404).";
+  if (status === 422 || status === 400) return `Browser Use no aceptó la configuración (${status}).${detail}`;
+  if (status === 429) return "Browser Use tiene demasiados navegadores o solicitudes a la vez (429). Espera un momento.";
+  return `Browser Use respondió con error ${status}.`;
+}
+
+const SOLVED_EXPR = `(() => { const v = [...document.querySelectorAll("[name=g-recaptcha-response],[name=h-captcha-response],[name=cf-turnstile-response]")].map(e => e.value); return v.some(Boolean); })()`;
+/** Espera a que el navegador avise que resolvió el CAPTCHA, o a que la página ya tenga la respuesta. */
+export async function waitCaptchaOverCdp(address, headers, { waitMs = 90_000, idleMs = 25_000, pollMs = 1500, cancelled = () => false } = {}) {
+  let started = false, finished = null;
+  try {
+    return await withCdp(address, headers, waitMs + 20_000, async ({ send, onEvent }) => {
+      onEvent(m => { if (m.method === "BrowserUse.captchaSolverStarted") { started = true; finished = null; } if (m.method === "BrowserUse.captchaSolverFinished") finished = Boolean(m.params?.success); });
+      const { targetInfos } = await send("Target.getTargets"), ids = [];
+      for (const t of targetInfos.filter(t => t.type === "page" && /^https?:/.test(t.url))) ids.push((await send("Target.attachToTarget", { targetId: t.targetId, flatten: true })).sessionId);
+      await send("BrowserUse.setCaptchaSolverEnabled", { enabled: true }).catch(() => {});
+      // Si el servicio ni siquiera empieza (por ejemplo, una imagen con letras), no se espera todo el plazo.
+      for (const t0 = Date.now(); Date.now() - t0 < (started ? waitMs : idleMs) && !cancelled();) {
+        if (finished) return { ok: true, message: "" };
+        for (const s of ids) if ((await send("Runtime.evaluate", { expression: SOLVED_EXPR, returnByValue: true }, s).catch(() => null))?.result?.value) return { ok: true, message: "" };
+        if (finished === false) return { ok: false, message: "Browser Use no pudo resolverlo" };
+        await new Promise(r => setTimeout(r, pollMs));
+      }
+      return { ok: false, message: "Browser Use no lo resolvió a tiempo" };
+    });
+  } catch (e) { return { ok: false, message: e.message }; }
 }
 
 // Corre dentro de la página. Recorre shadow DOM e iframes del mismo origen; omite contraseñas.

@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
-import { downloadOverCdp, fileKind, unzip } from "../core/skyvern-client.mjs";
+import { downloadOverCdp, fileKind, unzip } from "../core/browser-use-client.mjs";
 
 const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p));
 const XML = `<?xml version="1.0"?><cfdi:Comprobante Total="1.00"></cfdi:Comprobante>`, PDF = "%PDF-1.4\n\u00e1\n%%EOF";

@@ -1,41 +1,36 @@
-# Factúrate · App 3 (Skyvern)
+# Factúrate · App 4 (Browser Use)
 
-Copia del prototipo para comparar **Skyvern** con la versión original de Browserless (rama `master`).
+Copia de la App 3 para comparar **Browser Use** con Skyvern. La lectura del ticket, el explorador, las comprobaciones y el candado de envío son los mismos; solo cambian el navegador y el agente.
 
 1. Anthropic lee la foto del ticket.
 2. La persona revisa los datos y pulsa «Datos correctos, solicitar mi factura». Esa es su autorización para ese ticket.
-3. Skyvern llena el portal hasta el botón final.
+3. Portal nuevo: el explorador (Claude Opus 5.6) lo recorre en un navegador de Browser Use y guarda el camino sin datos personales. Portal conocido: el agente de Browser Use sigue ese camino.
 4. Factúrate lee el navegador por su cuenta y compara los datos. Si algo no coincide, se detiene.
-5. El código pulsa el botón final y las confirmaciones del portal, cada ventana una sola vez, comparando la vista previa.
-6. Si el portal confirma y ofrece los archivos, la app descarga el XML y el PDF. Solo guarda un XML timbrado cuyo RFC receptor y total coincidan con el ticket; el PDF no se puede comprobar igual, así que no se guarda si hay varios. Quedan en memoria: se pierden si el servidor se reinicia. Probado con portales inventados en Chrome; falta probarlo en Skyvern con un portal real.
-7. La app avisa a la persona, que revisa su correo. Si no llegó, puede pedir otro intento.
+5. El código pulsa el botón final y las confirmaciones del portal, cada ventana una sola vez.
+6. Si el portal ofrece los archivos, descarga el XML y el PDF. Solo guarda un XML timbrado cuyo RFC receptor y total coincidan.
+7. La persona revisa su correo. Otro intento solo ocurre si lo pide.
+
+**Diferencias con la App 3**
+
+- El agente de Browser Use no puede entrar a un navegador que abrió el explorador. Si el explorador no termina, el agente empieza desde el inicio en otro navegador, y lo comprobado en el primero ya no cuenta. Si el agente se atora, el explorador sí puede entrar al suyo.
+- Browser Use intenta resolver los CAPTCHA por su cuenta. Si no puede, lo intenta el agente y, si tampoco, la persona.
+- El historial guarda el costo de Browser Use y el tiempo de cada intento.
+- La memoria hereda los caminos y los tickets ya solicitados de la App 3, y escribe en su propia tabla.
+
+**Cómo comparar:** en un portal nuevo, las dos apps usan el mismo explorador, así que se comparan navegador, proxy y CAPTCHA. En un portal aprendido se comparan los agentes.
 
 | Archivo | Qué hace |
 | --- | --- |
-| `demo/core/skyvern-client.mjs` | Conexión con la API de Skyvern y lectura del navegador. |
-| `demo/core/skyvern-flow.mjs` | Estados, instrucciones, verificación y candado de envío. |
-| `demo/core/portal-hints.mjs` | Dirección y notas de portales conocidos (La Comer). |
-| `demo/server.mjs`, `demo/live.html` | Servidor y pantalla. |
-| `demo/test/skyvern.test.mjs` | Pruebas con datos sintéticos y Skyvern simulado. |
-
-**Cómo aprende (31 dic 2026):**
-
-1. Portal nuevo: el agente explorador (Claude Opus 5.6) lo recorre con el ticket real en la sesión de Skyvern, lo llena y se detiene antes del botón final. La IA elige qué dato va en cada campo; el código escribe el valor, lo relee y bloquea los botones que facturan. Los CAPTCHA se los pasa a Skyvern y, si no puede, a la persona.
-2. El camino se guarda sin datos del cliente ni del ticket. Queda «en prueba» y pasa a «comprobado» cuando el portal confirma una factura.
-3. Siguientes tickets: Skyvern recibe ese camino, la liga correcta y las fallas recientes.
-4. Si Skyvern se atora, el explorador lo rescata una vez en la misma página y el siguiente ticket se vuelve a explorar. También si el camino falla dos veces seguidas.
-
-Primer portal real (31 dic 2026, Walmart): el explorador recorrió las dos primeras pantallas y validó el ticket en unos 2 minutos, con $0.29 USD de Claude. Tomó «Aceptar» como botón final, pero falta una pantalla con «Facturar»; la comprobación previa lo detuvo y no se solicitó nada. Ya corregido, el tercer intento del mismo día llegó hasta «Facturar» y el portal respondió «FACTURA ENVIADA». El segundo se detuvo porque faltaba la forma de pago. Aún no se ha probado que Skyvern repita solo un camino aprendido.
-
-| Archivo | Qué hace |
-| --- | --- |
-| `demo/core/memory.mjs`, `portal-seeds.mjs` | Memoria (Postgres o archivo) y notas iniciales. |
+| `demo/core/browser-use-client.mjs` | Conexión con la API de Browser Use y lectura del navegador. |
+| `demo/core/browser-use-flow.mjs` | Estados, instrucciones, verificación y candado de envío. |
 | `demo/core/explorer.mjs`, `page-driver.mjs`, `cdp.mjs` | Agente explorador y controles del navegador. |
-| `demo/test/memory.test.mjs` | Pruebas de memoria y explorador. |
+| `demo/core/memory.mjs`, `portal-seeds.mjs`, `portal-hints.mjs` | Memoria y notas de portales conocidos. |
+| `demo/server.mjs`, `demo/live.html` | Servidor y pantalla. |
+| `scripts/check-browser-use.mjs` | Prueba la clave con una página de ejemplo. |
 
-Pruebas: `npm test`. Despliegue y claves: `DEPLOY.md`.
+Pruebas: `npm test` (datos sintéticos y Browser Use simulado). Claves y despliegue: `DEPLOY.md`.
 
-**Estado (30 dic 2026):** primera factura real emitida (OfficeMax), con las dos últimas confirmaciones pulsadas a mano. Segunda factura real (C&A), de principio a fin sin ayuda en el portal; se corrigieron a mano la dirección del portal y el número de ticket antes de confirmar.
+**Estado (31 dic 2026):** sin probar con una cuenta real de Browser Use ni con un portal real.
 
 El motor de recetas descrito abajo sigue en el repositorio como referencia, pero esta app ya no lo usa
 (tampoco `demo/ui.html` ni `demo/review.html`).

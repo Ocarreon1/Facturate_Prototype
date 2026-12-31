@@ -1,0 +1,20 @@
+# Render lee este archivo y crea el servicio. Las claves NO van aquí: Render las pide en su pantalla (sync: false).
+services:
+  - type: web
+    name: facturate-app4-browser-use
+    runtime: node
+    plan: free
+    region: oregon
+    branch: app-4-browser-use
+    buildCommand: npm install
+    startCommand: node demo/server.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: BROWSER_USE_API_KEY
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: DATABASE_URL
+        sync: false

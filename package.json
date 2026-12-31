@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node demo/server.mjs",
+    "check:browser": "node --env-file-if-exists=.env scripts/check-browser-use.mjs",
     "test": "node --test demo/test/*.test.mjs"
   },
   "dependencies": {

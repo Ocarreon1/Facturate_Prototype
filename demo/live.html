@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Factúrate · App 3 · Skyvern</title>
+<title>Factúrate · App 4 · Browser Use</title>
 <style>
   :root{
     --background:#f4f7fb; --foreground:#10233f; --card:#ffffff; --muted:#f2f6fb; --muted-fg:#64748b;
@@ -63,15 +63,17 @@
   .two{display:grid;grid-template-columns:1fr 1fr;gap:0 12px} @media(max-width:560px){.two{grid-template-columns:1fr}.wrap{padding:16px 14px 50px}}
   #shot{width:100%;border:1px solid var(--border);border-radius:10px} .danger{background:#a3131a;color:#fff}
   :focus-visible{outline:3px solid #7cc0ff;outline-offset:2px} table{width:100%;border-collapse:collapse;font-size:13px} td{padding:6px 4px;border-bottom:1px solid var(--border)}
-  .t-comprobado{color:var(--ok)} .t-distinto{color:var(--bad)} .t-no_visible,.t-segun_skyvern{color:var(--warn)}
+  .t-comprobado{color:var(--ok)} .t-distinto{color:var(--bad)} .t-no_visible,.t-segun_agente{color:var(--warn)}
   a.btn{display:inline-block;text-decoration:none;border-radius:10px;padding:11px 16px;font-weight:600}
 </style>
 </head>
 <body>
 <header>
-  <h1>Factúrate · App 3</h1>
-  <span class="sub">Prueba con Skyvern</span>
+  <h1>Factúrate · App 4</h1>
+  <span class="sub">Prueba con Browser Use</span>
   <span class="tag" id="ready">Comprobando claves…</span>
+  <button class="ghost" id="btnCheck" type="button" style="padding:5px 12px;font-size:13px">Probar conexión</button>
+  <span class="sub" id="checkResult" role="status"></span>
 </header>
 <main class="wrap"><div class="grid">
   <div>
@@ -84,7 +86,7 @@
         <label><span>Régimen fiscal</span><select data-p="taxRegime" required><option value="">Elige uno</option><option>601 · General de Ley Personas Morales</option><option>603 · Personas Morales con Fines no Lucrativos</option><option>605 · Sueldos y Salarios e Ingresos Asimilados a Salarios</option><option>606 · Arrendamiento</option><option>607 · Régimen de Enajenación o Adquisición de Bienes</option><option>608 · Demás ingresos</option><option>610 · Residentes en el Extranjero sin Establecimiento Permanente en México</option><option>611 · Ingresos por Dividendos (socios y accionistas)</option><option>612 · Personas Físicas con Actividades Empresariales y Profesionales</option><option>614 · Ingresos por intereses</option><option>615 · Régimen de los ingresos por obtención de premios</option><option>616 · Sin obligaciones fiscales</option><option>620 · Sociedades Cooperativas de Producción que optan por diferir sus ingresos</option><option>621 · Incorporación Fiscal</option><option>622 · Actividades Agrícolas, Ganaderas, Silvícolas y Pesqueras</option><option>623 · Opcional para Grupos de Sociedades</option><option>624 · Coordinados</option><option>625 · Régimen de las Actividades Empresariales con ingresos a través de Plataformas Tecnológicas</option><option>626 · Régimen Simplificado de Confianza</option></select></label>
         <label><span>Uso de CFDI</span><select data-p="cfdiUse" required><option value="">Elige uno</option><option>G01 · Adquisición de mercancías</option><option>G02 · Devoluciones, descuentos o bonificaciones</option><option>G03 · Gastos en general</option><option>I01 · Construcciones</option><option>I02 · Mobiliario y equipo de oficina por inversiones</option><option>I03 · Equipo de transporte</option><option>I04 · Equipo de computo y accesorios</option><option>I08 · Otra maquinaria y equipo</option><option>D01 · Honorarios médicos, dentales y gastos hospitalarios</option><option>S01 · Sin efectos fiscales</option></select></label>
         <label><span>Correo donde llegará la factura</span><input data-p="email" type="email" required></label>
-        <p class="muted" style="font-size:12px">Se guardan en este navegador. Al continuar se envían a Skyvern para llenar el portal. En un comercio nuevo, Anthropic también ve la página ya llena.</p>
+        <p class="muted" style="font-size:12px">Se guardan en este navegador. Al continuar se envían a Browser Use para llenar el portal. En un comercio nuevo, Anthropic también ve la página ya llena.</p>
       </details>
       <label class="drop" id="drop"><b id="fileName">Elige la foto o el PDF del ticket</b><br>JPG, PNG, WebP o PDF, hasta 8 MB
         <input id="file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" style="margin-top:10px"></label>
@@ -98,21 +100,20 @@
       <div id="stateNote" class="muted" style="margin-top:6px;font-size:14px">Llena tus datos y sube un ticket para empezar.</div>
       <div id="error" class="banner alert hidden" role="alert"></div>
       <div id="needs" class="hidden">
-        <label style="margin-top:12px"><span>Indicación para Skyvern (opcional)</span><input id="note" maxlength="300" placeholder="Ejemplo: ya inicié sesión, continúa con el ticket"></label>
+        <label style="margin-top:12px"><span>Indicación (opcional). El navegador espera unos 15 minutos (2 con el plan gratis).</span><input id="note" maxlength="300" placeholder="Ejemplo: ya inicié sesión, continúa con el ticket"></label>
       </div>
       <div class="row" id="actions" style="margin-top:14px"></div>
     </section>
     <form class="card hidden" id="reviewForm">
       <h2>2 · Revisa el ticket</h2>
-      <p class="muted" style="font-size:13px;margin-top:0">Compara con tu ticket y corrige lo que esté mal. Skyvern usará exactamente estos datos.</p>
+      <p class="muted" style="font-size:13px;margin-top:0">Compara con tu ticket y corrige lo que esté mal. Browser Use usará exactamente estos datos.</p>
       <div class="two" id="ticketFields"></div>
       <p id="doubts" class="banner alert hidden"></p>
       <button class="primary">Datos correctos, solicitar mi factura</button>
       <p class="muted" style="font-size:12px">Con este botón autorizas la factura real de este ticket. La app hará lo demás y te avisará.</p>
     </form>
     <section class="card hidden" id="checkCard"><h2>Verificación antes de enviar</h2><table><tbody id="checks"></tbody></table><p id="checkNote" class="muted" style="font-size:13px"></p></section>
-    <section class="card hidden" id="shotCard"><h2>Última captura de Skyvern</h2><img id="shot" alt="Captura más reciente del portal"></section>
-    <section class="card hidden" id="logCard"><h2>Avance</h2><div id="events" class="ev"></div><div id="runs" class="row" style="margin-top:10px"></div></section>
+    <section class="card hidden" id="logCard"><h2>Avance</h2><div id="events" class="ev"></div><div id="runs" class="muted" style="margin-top:10px;font-size:13px"></div></section>
     <details class="card" id="memCard"><summary style="cursor:pointer;font-weight:600">Lo que la app ha aprendido <span class="tag" id="memTag"></span></summary>
       <p id="memNote" class="banner hidden"></p>
       <h2 style="margin-top:16px">Comercios</h2><div id="memPortals"></div>
@@ -121,10 +122,10 @@
   </div>
 </div></main>
 <script>
-const $=id=>document.getElementById(id), KEY="facturate.app3.perfil", PAGO=["01 · Efectivo", "03 · Transferencia electrónica de fondos", "04 · Tarjeta de crédito", "28 · Tarjeta de débito"];
+const $=id=>document.getElementById(id), KEY="facturate.app4.perfil", PAGO=["01 · Efectivo", "03 · Transferencia electrónica de fondos", "04 · Tarjeta de crédito", "28 · Tarjeta de débito"];
 const LABELS={portalUrl:"Portal de facturación",merchant:"Comercio",merchantRfc:"RFC del comercio",branchName:"Sucursal",storeCode:"Número de tienda",purchaseDate:"Fecha de compra",purchaseTime:"Hora",total:"Total",ticketNumber:"Número de ticket",folio:"Folio",referencia:"Referencia de facturación",otherIds:"Otros identificadores",paymentForm:"Forma de pago"};
-const STATES={leyendo:["Leyendo el ticket","Tarda unos segundos."],revisar_datos:["Revisa los datos","Nada se ha enviado a Skyvern todavía."],abriendo:["Abriendo el navegador","Skyvern está preparando la sesión."],llenando:["Llenando el portal","No tienes que hacer nada. Te avisaremos."],verificando:["Verificando los datos","Se comparan con lo que muestra el portal."],necesita_persona:["Skyvern necesita ayuda",""],enviando:["Solicitando la factura","Se completan las confirmaciones del portal."],no_solicitada:["No se solicitó la factura",""],pendiente_verificacion:["Revisa tu correo: ¿llegó la factura?",""],factura_recibida:["Factura recibida","Confirmada por ti."],sin_factura:["La factura no ha llegado","Puede tardar unos minutos. Revisa también el correo no deseado antes de hacer otro intento."],rechazada:["El portal rechazó el ticket",""],cancelada:["Trabajo detenido",""],error:["No se pudo continuar",""]};
-const CHECK={comprobado:"Comprobado en el navegador",pantalla_anterior:"Comprobado en una pantalla anterior",segun_skyvern:"Solo según Skyvern",no_visible:"No visible en esta pantalla",distinto:"Es distinto"};
+const STATES={leyendo:["Leyendo el ticket","Tarda unos segundos."],revisar_datos:["Revisa los datos","Nada se ha enviado a Browser Use todavía."],abriendo:["Abriendo el navegador","Browser Use lo está preparando."],llenando:["Llenando el portal","No tienes que hacer nada. Te avisaremos."],verificando:["Verificando los datos","Se comparan con lo que muestra el portal."],necesita_persona:["La app necesita tu ayuda",""],enviando:["Solicitando la factura","Se completan las confirmaciones del portal."],no_solicitada:["No se solicitó la factura",""],pendiente_verificacion:["Revisa tu correo: ¿llegó la factura?",""],factura_recibida:["Factura recibida","Confirmada por ti."],sin_factura:["La factura no ha llegado","Puede tardar unos minutos. Revisa también el correo no deseado antes de hacer otro intento."],rechazada:["El portal rechazó el ticket",""],cancelada:["Trabajo detenido",""],error:["No se pudo continuar",""]};
+const CHECK={comprobado:"Comprobado en el navegador",pantalla_anterior:"Comprobado en una pantalla anterior",segun_agente:"Solo según Browser Use",no_visible:"No visible en esta pantalla",distinto:"Es distinto"};
 let job=null, timer=null, reviewed=null, busy=false;
 const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n;};
 const show=(id,on)=>$(id).classList.toggle("hidden",!on);
@@ -171,7 +172,7 @@ function render(){
   const key=[job.id,job.state,job.liveUrl,job.files,busy].join("|");
   if(key!==drawn){
     drawn=key; const a=(job.files||[]).map(k=>el("a",{className:"btn primary",href:"/api/file?id="+encodeURIComponent(job.id)+"&kind="+k,download:"",textContent:"Guardar "+k.toUpperCase()}));
-    if(job.liveUrl&&!["revisar_datos","leyendo"].includes(job.state))a.push(el("a",{className:"btn ghost",href:job.liveUrl,target:"_blank",rel:"noopener",textContent:"Abrir el navegador en Skyvern"}));
+    if(job.liveUrl&&!["revisar_datos","leyendo"].includes(job.state))a.push(el("a",{className:"btn ghost",href:job.liveUrl,target:"_blank",rel:"noopener noreferrer",textContent:"Abrir el navegador del portal"}));
     if(job.state==="necesita_persona")a.push(btn("Ya lo resolví, continuar","primary",()=>act("resume",{note:$("note").value,profile:profile()})));
     if(job.state==="pendiente_verificacion")a.push(btn("Sí, recibí la factura","primary",()=>act("verify",{arrived:true})),...((job.files||[]).includes("xml")?[]:[btn("No ha llegado","ghost",()=>act("verify",{arrived:false}))]));
     if(["sin_factura","no_solicitada","rechazada","cancelada"].includes(job.state)&&job.ticket)a.push(btn("Hacer otro intento","primary",()=>act("retry",{profile:profile()})));
@@ -183,10 +184,9 @@ function render(){
     $("checks").replaceChildren(...job.check.rows.map(r=>el("tr",{},el("td",{textContent:r.label}),el("td",{className:"t-"+r.status,textContent:CHECK[r.status]}))));
     $("checkNote").textContent=(job.check.independent?"":"No se pudo leer el navegador de forma independiente. ")+(job.finalButton?"Botón final: «"+job.finalButton+"».":"");
   }
-  show("shotCard",!!job.screenshot); if(job.screenshot&&$("shot").src!==job.screenshot)$("shot").src=job.screenshot;
   show("logCard",true);
   $("events").replaceChildren(...job.events.map(e=>el("div",{className:"line"},el("span",{className:"muted",textContent:new Date(e.at).toLocaleTimeString("es-MX")+"  "}),e.message)));
-  $("runs").replaceChildren(...job.runs.filter(r=>r.url).map(r=>el("a",{href:r.url,target:"_blank",rel:"noopener",className:"small",textContent:"Ver en Skyvern: "+r.title.replace("Factúrate · ","")+(r.steps!=null?" ("+r.steps+" pasos)":"")})));
+  $("runs").textContent=job.runs.filter(r=>r.steps!=null).map(r=>"Browser Use: "+r.steps+" pasos").join(" · ");
 }
 $("file").onchange=()=>{$("fileName").textContent=$("file").files[0]?.name||"Elige la foto o el PDF del ticket";};
 $("startForm").onsubmit=async e=>{
@@ -209,13 +209,19 @@ async function memory(){
     const known=m.portals.filter(p=>p.steps.length).length; $("memTag").textContent=known+(known===1?" camino aprendido":" caminos aprendidos");
     show("memNote",!m.permanent); $("memNote").textContent="Memoria temporal: se borra cuando el servidor se reinicia. Falta configurar DATABASE_URL.";
     $("memPortals").replaceChildren(...m.portals.map(p=>el("details",{className:"recipe"},el("summary",{style:"cursor:pointer"},el("b",{textContent:p.name||p.id}),` · ${PORTAL[p.status]||p.status} · ${p.ok} bien, ${p.fail} con falla`),
-      el("div",{className:"muted",textContent:p.id+(p.connection==="NONE"?" · abre sin proxy":"")+(p.captcha?" · tiene CAPTCHA":"")}), el("p",{textContent:p.notes||""}), el("ol",{},...p.steps.map(s=>el("li",{textContent:s}))),
+      el("div",{className:"muted",textContent:p.id+(p.connection==="NONE"?" · abre sin proxy":"")+(p.captcha?" · tiene CAPTCHA":"")+(p.origin?" · aprendido en la "+p.origin:"")}), el("p",{textContent:p.notes||""}), el("ol",{},...p.steps.map(s=>el("li",{textContent:s}))),
       p.finalButton?el("div",{textContent:"Botón final: «"+p.finalButton+"»"}):"", ...p.lessons.map(l=>el("div",{className:"t-distinto",textContent:"Falla: "+l.text})))));
-    $("memAttempts").replaceChildren(...m.attempts.map(a=>el("tr",{},el("td",{textContent:new Date(a.at).toLocaleString("es-MX",{dateStyle:"short",timeStyle:"short"})}),el("td",{textContent:a.merchant||a.host}),el("td",{textContent:(STATES[a.state]||[a.state])[0]+(a.by==="explorador"?" · explorador":"")+(a.explorerUsd?" · $"+a.explorerUsd+" USD":"")}),el("td",{className:"muted",textContent:a.message}))));
+    $("memAttempts").replaceChildren(...m.attempts.map(a=>el("tr",{},el("td",{textContent:new Date(a.at).toLocaleString("es-MX",{dateStyle:"short",timeStyle:"short"})}),el("td",{textContent:a.merchant||a.host}),el("td",{textContent:(STATES[a.state]||[a.state])[0]+(a.by==="explorador"?" · explorador":"")+(a.seconds?" · "+a.seconds+" s":"")+(a.explorerUsd||a.agentUsd?" · "+[a.explorerUsd&&"Claude $"+a.explorerUsd,a.agentUsd&&"Browser Use $"+a.agentUsd].filter(Boolean).join(", ")+" USD":"")}),el("td",{className:"muted",textContent:a.message}))));
   }catch(e){ show("memNote",true); $("memNote").textContent="No pude leer la memoria. "+(e.message||""); }
 }
 memory();
-fetch("/api/state").then(r=>r.json()).then(s=>{$("ready").textContent=s.ready?"Claves configuradas":"Falta en el servidor: "+[!s.hasAnthropic&&"ANTHROPIC_API_KEY",!s.hasSkyvern&&"SKYVERN_API_KEY"].filter(Boolean).join(" y ");}).catch(()=>{$("ready").textContent="Sin conexión con el servidor";});
+$("btnCheck").onclick=async()=>{
+  const b=$("btnCheck"); b.disabled=true; $("checkResult").textContent="Abriendo una página de prueba…";
+  try{ const r=await fetch("/api/check",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}), c=await r.json(); if(!r.ok)throw new Error(c.error);
+    $("checkResult").textContent=c.anthropic.ok&&c.browserUse.ok?"Anthropic y Browser Use funcionan."+(c.memory?" Memoria permanente.":" Falta la memoria permanente (DATABASE_URL)."):[c.anthropic.problem,c.browserUse.problem].filter(Boolean).join(" ");
+  }catch(e){ $("checkResult").textContent=e.message||"No hubo respuesta del servidor."; } b.disabled=false;
+};
+fetch("/api/state").then(r=>r.json()).then(s=>{$("ready").textContent=s.ready?"Claves configuradas":"Falta en el servidor: "+[!s.hasAnthropic&&"ANTHROPIC_API_KEY",!s.hasBrowserUse&&"BROWSER_USE_API_KEY"].filter(Boolean).join(" y ");}).catch(()=>{$("ready").textContent="Sin conexión con el servidor";});
 // Al recargar se recupera el ticket en curso; si el servidor lo perdió, se avisa.
 try{
   if(sessionStorage.getItem("perdido")){sessionStorage.removeItem("perdido");fail("La app se reinició y perdió el seguimiento del ticket anterior. Revisa tu correo antes de volver a pedir esa factura.");}
