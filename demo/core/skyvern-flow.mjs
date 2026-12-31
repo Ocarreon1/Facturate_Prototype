@@ -49,6 +49,9 @@ const PAYMENT = { "01": "01 · Efectivo", "03": "03 · Transferencia electrónic
 /** De la lectura cruda a los datos que revisa la persona: elige la referencia, el portal y el número correctos. */
 export function ticketFrom(fields) {
   const ids = (fields.billingIdentifiers || []).filter(b => b?.value), out = { ...fields, paymentForm: PAYMENT[fields.paymentForm] || "" };
+  // American Express siempre es tarjeta de crédito, aunque el ticket no lo diga. Si hubo otro medio de pago, lo decide la persona.
+  const receipt = plain(fields.receiptText);
+  if (!out.paymentForm && /\b(american express|amex)\b/.test(receipt) && !/\b(efectivo|visa|master ?card|debito|vales?|monedero|transferencia)\b/.test(receipt)) out.paymentForm = PAYMENT["04"];
   if (!out.referencia) out.referencia = ids.find(b => b.kind === "reference" || /factura|referencia/i.test(b.label || ""))?.value;
   const hint = portalHint(out);
   // Hay portales pequeños que solo responden en http. Si el ticket lo imprime así, se respeta; nunca se baja por suposición.

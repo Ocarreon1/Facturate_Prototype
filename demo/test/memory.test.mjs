@@ -135,6 +135,12 @@ test("si no se pulsó el botón, el ticket queda libre; si el resultado es incie
   assert.equal(s.flow.get(id).state, "no_solicitada"); await assert.rejects(run({ memory: load(), explorer: learned() }), /ya tuvo un intento/);
 });
 
+test("American Express se toma como tarjeta de crédito, salvo que el ticket muestre otro medio de pago", () => {
+  const f = (receiptText, paymentForm = "") => ticketFrom({ merchant: "Demo", total: "10.00", billingIdentifiers: [], portalUrl: "", receiptText, paymentForm }).paymentForm || "";
+  assert.equal(f("TARJETA:AMERICAN EXPRESS\nCUENTA:0000 I"), "04 · Tarjeta de crédito"); assert.equal(f("Pago AMEX"), "04 · Tarjeta de crédito");
+  assert.equal(f("AMERICAN EXPRESS 50.00\nEFECTIVO 31.00"), ""); assert.equal(f("TARJETA 81.00"), ""); assert.equal(f("AMERICAN EXPRESS", "01"), "01 · Efectivo");
+});
+
 test("un camino que nunca facturó y falló se vuelve a explorar", async () => {
   const memory = new Memory(null, []); await memory.learnRoute(ticket.portalUrl, "Demo", { steps, finalButton: "Aceptar" }); await memory.fail(ticket.portalUrl, "Demo", "x");
   const a = await run({ memory, explorer: learned() }); assert.equal(a.calls.explore.length, 1); assert.match(a.calls.explore[0].guide, /se tomó «Aceptar» como botón final, sin confirmarlo/);
